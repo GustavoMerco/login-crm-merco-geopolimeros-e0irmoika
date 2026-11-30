@@ -5,9 +5,12 @@ import { describe, expect, it } from 'vitest'
 // T2.5 (SPEC-2-003; RED/GREEN-P2-003A). Testa o MESMO texto do motor que roda
 // no JSVM: o bloco <decimal-engine> é extraído do hook e avaliado aqui. A
 // avaliação dinâmica existe só neste teste; o hook nunca executa código enviado.
-const HOOK_PATH = path.resolve(__dirname, '../../pocketbase/hooks/dimensioning_selftest.js')
-const HOOK_SOURCE = readFileSync(HOOK_PATH, 'utf8')
-const BLOCK = /\/\/ <decimal-engine>([\s\S]*?)\/\/ <\/decimal-engine>/.exec(HOOK_SOURCE)?.[1] ?? ''
+// C3 (T2.18): o motor saiu do hook e vive em pocketbase/hooks/lib/decimal_engine.js.
+// O hook o carrega com require; aqui o mesmo arquivo é avaliado no Node.
+const ENGINE_PATH = path.resolve(__dirname, '../../pocketbase/hooks/lib/decimal_engine.js')
+const ENGINE_SOURCE = readFileSync(ENGINE_PATH, 'utf8')
+// Remove o `module.exports` (o teste retorna o ENGINE no fim do corpo avaliado).
+const BLOCK = ENGINE_SOURCE.replace(/module\.exports\s*=\s*\{[^}]*\}\s*$/, '')
 
 type Outcome = {
   ok: boolean
@@ -56,7 +59,10 @@ const AREA_CONTRACT = {
 const AREA_AST = op('mul', inp('area'), inp('coeficiente'))
 
 describe('T2.5 — bloco do motor compatível com o JSVM', () => {
-  it('o bloco existe no hook e não usa eval, Function, BigInt, require nem spread', () => {
+  it('o motor em lib/decimal_engine.js não usa eval, Function, BigInt, require nem spread', () => {
+    // C3 (T2.18): o motor vive em lib/decimal_engine.js e é carregado pelos hooks
+    // com require — por isso o require fica FORA do corpo do motor (BLOCK), no
+    // `module.exports` do fim do arquivo, que o teste remove ao avaliar.
     expect(BLOCK.length).toBeGreaterThan(1000)
     expect(BLOCK).not.toMatch(/\beval\s*\(/)
     expect(BLOCK).not.toMatch(/\bFunction\s*\(/)

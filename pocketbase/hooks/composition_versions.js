@@ -368,6 +368,26 @@ routerAdd(
       })
     }
 
+    // T2.17 (pendencia pos-aceite, aplicada na T2.18): o indice unico
+    // catalog_item_id+version fazia o PocketBase responder "Value must be unique"
+    // generico quando o item do catalogo ja tinha composicao. Pre-checar aqui
+    // devolve o motivo real no campo certo (CA-2-11), sem depender do erro do banco.
+    const alreadyComposed = $app.findRecordsByFilter(
+      'composition_versions',
+      'catalog_item_id = "' + catalogItemId.replace(/"/g, '') + '"',
+      '',
+      1,
+      0,
+    )
+    if (alreadyComposed.length > 0) {
+      return e.json(409, {
+        error:
+          'Este item do catalogo ja tem composicao; use Revisar para criar uma nova versao.',
+        reason: 'catalog_item_already_composed',
+        field: 'catalog_item_id',
+      })
+    }
+
     let compositionId = ''
     $app.runInTransaction((txApp) => {
       const collection = txApp.findCollectionByNameOrId('composition_versions')

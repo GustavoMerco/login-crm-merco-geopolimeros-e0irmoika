@@ -24,18 +24,32 @@ export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'An unexpected error occurred.'
   }
-  // T2.13 / SPEC-2-006 (CA-2-11): erros de negócio exibem o motivo real retornado
-  // pelo servidor. Hooks do projeto respondem {error}, {message} ou os dois;
-  // o fallback genérico só vale quando não há corpo de negócio.
-  const response = error.response as { error?: unknown; message?: unknown } | undefined
-  const business: string[] = []
-  if (typeof response?.error === 'string' && response.error.trim()) {
-    business.push(response.error.trim())
+
+  const parts: string[] = []
+  const addPart = (value: unknown) => {
+    if (typeof value === 'string' && value.trim().length > 0 && !parts.includes(value.trim())) {
+      parts.push(value.trim())
+    }
   }
-  if (typeof response?.message === 'string' && response.message.trim()) {
-    business.push(response.message.trim())
+
+  // Field-errors nativos do PocketBase (validação de campos).
+  for (const msg of Object.values(extractFieldErrors(error))) {
+    addPart(msg)
   }
-  const msgs = Object.values(extractFieldErrors(error))
-  const all = [...business, ...msgs]
-  return all.length > 0 ? all.join(' ') : error.message || 'An unexpected error occurred.'
+
+  // Corpos de negócio server-side enviados via e.json(409/400, { error, reason })
+  // ou { message } — chegam ao SDK como error.response (T2.13 / SPEC-2-006).
+  const response = error.response as Record<string, unknown> | undefined
+  if (response && typeof response === 'object') {
+    addPart(response.error)
+    addPart(response.message)
+  }
+
+  // Fallback do SDK apenas quando o corpo não trouxe nada legível
+  // (SPEC-2-006, regra 5: mensagem genérica só sem corpo).
+  if (parts.length === 0) {
+    addPart(error.message)
+  }
+
+  return parts.length > 0 ? parts.join(' ') : 'An unexpected error occurred.'
 }

@@ -24,6 +24,7 @@ import Units from './pages/Units'
 import DashboardLegacy from './pages/Dashboard'
 import AdminIndex from './pages/AdminIndex'
 import CalculationProof from './pages/CalculationProof'
+import BudgetModels from './pages/BudgetModels'
 import NotFound from './pages/NotFound'
 import { legacySectionRedirect } from './lib/navigation'
 
@@ -64,6 +65,7 @@ const App = () => (
             <Route path="/unidades" element={<Units />} />
             <Route path="/administracao" element={<AdminIndex />} />
             <Route path="/administracao/prova-calculo" element={<CalculationProof />} />
+            <Route path="/administracao/modelos-orcamento" element={<BudgetModels />} />
             <Route path="/clientes" element={<Clientes />} />
             <Route path="/propostas" element={<Propostas />} />
             <Route path="/projetos" element={<Projetos />} />

@@ -10,11 +10,16 @@ import {
 } from '@/services/budgetModels'
 import { BudgetItemsEditor } from '@/components/budget/BudgetItemsEditor'
 import { BudgetPreview } from '@/components/budget/BudgetPreview'
+import { ReferenceCasePanel } from '@/components/budget/ReferenceCasePanel'
 import { Button, Notice, Panel } from '@/components/crm/ui'
 
 // T2.18 (fatia 2) — modelo de orçamento da família: campos da visita e regra de
 // quantidade por item, em blocos visuais. Gravar é da Engenharia/Admin; a
 // prévia calcula no servidor sem gravar.
+//
+// T2.19 — abaixo da prévia aparece o painel de CONFERÊNCIA CONTRA A PLANILHA:
+// o modelo só se homologa quando o servidor recalcula um caso de referência
+// nesta versão exata e todas as diferenças ficam na tolerância (CA-2-13).
 const inputClass =
   'mt-1 min-h-[40px] w-full rounded-lg border border-mg-line bg-mg-surface px-2 text-[13px] outline-none focus:border-mg-brand focus:ring-2 focus:ring-mg-brand/15'
 const labelClass = 'block text-[11px] font-semibold uppercase tracking-wide text-mg-muted'
@@ -33,6 +38,7 @@ export default function BudgetModelEditor() {
   const [catalog, setCatalog] = useState<BudgetModelListItem[]>([])
   const [listError, setListError] = useState<string | null>(null)
   const [modelId, setModelId] = useState('')
+  const [modelVersion, setModelVersion] = useState(0)
   const [code, setCode] = useState('')
   const [family, setFamily] = useState('')
   const [source, setSource] = useState('')
@@ -67,6 +73,7 @@ export default function BudgetModelEditor() {
     try {
       const model = await getBudgetModel(id)
       setCode(model.code)
+      setModelVersion(model.version)
       setFamily(model.family)
       setSource(model.source)
       setFields(model.fields.length > 0 ? model.fields : [emptyField()])
@@ -95,6 +102,7 @@ export default function BudgetModelEditor() {
       })
       setInfo(`Rascunho gravado: versão ${result.version}.`)
       setModelId(result.id)
+      setModelVersion(result.version)
       await loadList()
     } catch (err: unknown) {
       setError(getErrorMessage(err))
@@ -234,6 +242,10 @@ export default function BudgetModelEditor() {
           </div>
         )}
       </Panel>
+
+      {modelId && modelVersion > 0 && (
+        <ReferenceCasePanel modelCode={code.trim()} modelVersion={modelVersion} />
+      )}
 
       {modelId && (
         <Panel title="Prévia com números da visita">

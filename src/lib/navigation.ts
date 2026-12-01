@@ -237,6 +237,14 @@ export const NAV_GROUPS: NavGroup[] = [
         modules: ['biblioteca', 'catalogo', 'unidades', 'parametros', 'modelos'],
       },
       {
+        id: 'modelosOrcamento',
+        label: 'Modelos de orçamento',
+        url: '/administracao/modelos-orcamento',
+        description: 'Campos da visita e regra de quantidade por família.',
+        roles: ['engenharia', 'admin'],
+        modules: ['modelos'],
+      },
+      {
         id: 'usuarios',
         label: 'Usuários e permissões',
         url: '/administracao/usuarios',
@@ -288,6 +296,7 @@ const EXTRA_TITLES: Record<string, string> = {
   '/oportunidade': 'Oportunidade',
   '/unidades': 'Unidades e dimensões',
   '/administracao/prova-calculo': 'Prova do cálculo decimal',
+  '/administracao/modelos-orcamento': 'Modelos de orçamento',
 }
 
 // Item ativo e título da página a partir do caminho atual.
@@ -296,6 +305,8 @@ export function activeNavItem(pathname: string): NavItem | undefined {
   if (pathname === '/oportunidade') return items.find((item) => item.id === 'funil')
   if (pathname.startsWith('/administracao/usuarios'))
     return items.find((item) => item.id === 'usuarios')
+  if (pathname.startsWith('/administracao/modelos-orcamento'))
+    return items.find((item) => item.id === 'modelosOrcamento')
   if (pathname.startsWith('/administracao')) return items.find((item) => item.id === 'evidencias')
   if (pathname === '/unidades') return items.find((item) => item.id === 'configuracoes')
   return items.find((item) => item.url === pathname)

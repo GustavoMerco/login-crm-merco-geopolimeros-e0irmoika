@@ -46,6 +46,23 @@ export default function AdminIndex() {
           </li>
         ))}
       </ul>
+      {(user?.role === 'engenharia' || user?.role === 'admin') && (
+        <section aria-labelledby="modelos-orcamento">
+          <h2 id="modelos-orcamento" className="text-sm font-semibold text-[#0F1F1C]">
+            Orçamento
+          </h2>
+          <Link
+            className="mt-2 flex min-h-[44px] flex-col justify-center rounded-lg border border-[#E1E8E5] bg-white p-4 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700 sm:w-1/2"
+            to="/administracao/modelos-orcamento"
+          >
+            <span className="font-semibold text-[#064E3B]">Modelos de orçamento</span>
+            <span className="mt-1 text-[13px] leading-snug text-[#5B6B66]">
+              Campos da visita técnica e regra de quantidade por família, com prévia que calcula sem
+              gravar.
+            </span>
+          </Link>
+        </section>
+      )}
       {hasPermission(user?.role, 'approveReadiness') && (
         <section aria-labelledby="provas-tecnicas">
           <h2 id="provas-tecnicas" className="text-sm font-semibold text-[#0F1F1C]">

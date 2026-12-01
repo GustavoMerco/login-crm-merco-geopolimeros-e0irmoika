@@ -137,8 +137,20 @@ describe('navegação por perfil (CRM de propostas)', () => {
       'biblioteca',
       'painel',
       'configuracoes',
+      'modelosOrcamento',
       'evidencias',
     ])
+  })
+
+  it('modelos de orçamento fica em Sistema, só para quem monta o modelo', () => {
+    expect(navForRole('engenharia').flatMap((g) => g.items.map((i) => i.id))).toContain(
+      'modelosOrcamento',
+    )
+    expect(navForRole('comercial').flatMap((g) => g.items.map((i) => i.id))).not.toContain(
+      'modelosOrcamento',
+    )
+    expect(activeNavItem('/administracao/modelos-orcamento')?.id).toBe('modelosOrcamento')
+    expect(pageTitle('/administracao/modelos-orcamento')).toBe('Modelos de orçamento')
   })
 
   it('financeiro, aprovador e gestão começam pelo painel', () => {

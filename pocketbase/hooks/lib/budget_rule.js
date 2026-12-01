@@ -171,9 +171,189 @@ function calculateModel(ENGINE, model, values) {
   return { ok: true, itens: results, falhas: failures, total: results.length }
 }
 
+
+// ---------- T2.18 fatia 3: negativas com motivo real (RED-P2-007A) ----------
+
+// Lista fechada de dimensoes homologadas (migration 0050). A dimensao da
+// unidade e declarada, nao inferida do texto.
+const DIMENSOES = ['area', 'massa', 'comprimento', 'volume', 'massa/area', 'tempo', 'adimensional']
+
+// Decompoe um codigo de unidade (m2, kg/m2, cm) nos expoentes de cada unidade
+// base. Mesma convencao do motor: "m2" = m^2, "kg/m2" = kg.m-2.
+function decompose(unit) {
+  const text = String(unit || '').trim()
+  if (!text || text === '1') return {}
+  const dims = {}
+  const halves = text.split('/')
+  for (let h = 0; h < halves.length; h++) {
+    const sign = h === 0 ? 1 : -1
+    const tokens = halves[h].split('.')
+    for (let t = 0; t < tokens.length; t++) {
+      const token = tokens[t]
+      if (!token) continue
+      const m = /^([a-zA-Z]+)([0-9]?)$/.exec(token)
+      if (!m) return null
+      const power = m[2] === '' ? 1 : parseInt(m[2], 10)
+      dims[m[1]] = (dims[m[1]] || 0) + sign * power
+    }
+  }
+  for (const k of Object.keys(dims)) if (dims[k] === 0) delete dims[k]
+  return dims
+}
+
+// Dimensao canonica de um codigo, no vocabulario da tabela `units` (0050).
+const AREA = { m: 2 }
+const VOLUME = { m: 3 }
+const COMPRIMENTO = { m: 1 }
+const MASSA = { kg: 1 }
+
+function mesmaDimensao(a, b) {
+  const ka = Object.keys(a).sort()
+  const kb = Object.keys(b).sort()
+  if (ka.length !== kb.length) return false
+  for (let i = 0; i < ka.length; i++) {
+    if (ka[i] !== kb[i]) return false
+    if (a[ka[i]] !== b[kb[i]]) return false
+  }
+  return true
+}
+
+// Classifica um codigo de unidade na dimensao declarada. Devolve '' quando o
+// codigo nao corresponde a nenhuma dimensao conhecida (unidade inventada).
+function dimensaoDe(unit) {
+  const dims = decompose(unit)
+  if (!dims) return '__invalida__'
+  if (Object.keys(dims).length === 0) return 'adimensional'
+  if (mesmaDimensao(dims, AREA)) return 'area'
+  if (mesmaDimensao(dims, VOLUME)) return 'volume'
+  if (mesmaDimensao(dims, COMPRIMENTO)) return 'comprimento'
+  if (mesmaDimensao(dims, MASSA)) return 'massa'
+  // kg/m2 = massa/area
+  if (mesmaDimensao(dims, { kg: 1, m: -2 })) return 'massa/area'
+  // Prefixos SI (cm, mm, dm, km) sao comprimento; t (tonelada) e massa.
+  var bases = Object.keys(dims)
+  if (bases.length === 1) {
+    var base = bases[0]
+    var exp = dims[base]
+    if (/^(mm|cm|dm|km|hm|dam)$/.test(base)) return exp === 1 ? 'comprimento' : ''
+    if (/^(g|mg|t)$/.test(base)) return exp === 1 ? 'massa' : ''
+    if (/^(cm|mm)2$/.test(base)) return exp === 2 ? 'area' : ''
+    if (/^(cm|mm)3$/.test(base)) return exp === 3 ? 'volume' : ''
+    if (/^(ml|l|lt)$/.test(base)) return exp === 1 ? 'volume' : ''
+  }
+  return ''
+}
+
+// Confere os campos e itens do modelo contra a tabela `units`: unidade usada
+// precisa existir E estar homologada (regra da T2.16, provada aqui como na T2.17).
+// Devolve a lista de problemas com o campo exato (CA-2-12).
+function checkUnitsHomologadas(app, fields, items) {
+  const problemas = []
+  var homologadas = null
+
+  function carregar() {
+    if (homologadas) return homologadas
+    homologadas = {}
+    try {
+      var rows = app.findRecordsByFilter('units', 'status = "homologado"', '', 200, 0)
+      for (var i = 0; i < rows.length; i++) {
+        homologadas[rows[i].getString('code')] = rows[i].getString('dimension')
+      }
+    } catch (_) {
+      homologadas = {}
+    }
+    return homologadas
+  }
+
+  function checar(unit, onde) {
+    var codigos = carregar()
+    var chaves = Object.keys(codigos)
+    // Sem nenhuma unidade homologada cadastrada, nao ha o que conferir: o
+    // projeto comeca vazio e bloquear tudo travaria o uso no primeiro dia.
+    if (chaves.length === 0) return
+    if (!codigos[unit]) {
+      problemas.push({
+        campo: onde,
+        codigo: 'unit_not_homologado',
+        mensagem:
+          'A unidade ' + unit + ' nao esta homologada no cadastro tecnico de ' + onde + '.',
+      })
+      return
+    }
+    var declarada = codigos[unit]
+    var derivada = dimensaoDe(unit)
+    if (derivada && derivada !== '__invalida__' && declarada !== derivada) {
+      problemas.push({
+        campo: onde,
+        codigo: 'unit_dimension_mismatch',
+        mensagem:
+          'A unidade ' + unit + ' foi cadastrada como ' + declarada +
+          ', mas o codigo corresponde a ' + derivada + '.',
+      })
+    }
+  }
+
+  for (var f = 0; f < fields.length; f++) {
+    checar(normalizeUnit(fields[f].unit), 'campo ' + fields[f].name)
+  }
+  for (var it = 0; it < items.length; it++) {
+    checar(normalizeUnit(items[it].output_unit), 'item ' + items[it].label)
+  }
+  return problemas
+}
+
+// Confere faixa declarada do campo (min/max) contra o valor informado. Ausencia
+// nao e zero; valor fora da faixa e recusado com o campo exato.
+function checkRanges(fields, values) {
+  var problemas = []
+  for (var i = 0; i < fields.length; i++) {
+    var f = fields[i]
+    var raw = values && Object.prototype.hasOwnProperty.call(values, f.name) ? values[f.name] : undefined
+    var preenchido = raw !== undefined && raw !== null && String(raw).trim() !== ''
+    if (!preenchido) {
+      if (f.required === true) {
+        problemas.push({
+          campo: f.name,
+          codigo: 'input_missing',
+          mensagem: 'Informe ' + f.name + ' (' + normalizeUnit(f.unit) + '); ausencia nao vira zero.',
+        })
+      }
+      continue
+    }
+    var n = Number(String(raw).trim())
+    if (!isFinite(n)) {
+      problemas.push({
+        campo: f.name,
+        codigo: 'value_invalid',
+        mensagem: 'Valor invalido em ' + f.name + ': use ponto como separador decimal.',
+      })
+      continue
+    }
+    if (f.min !== undefined && String(f.min).trim() !== '' && n < Number(f.min)) {
+      problemas.push({
+        campo: f.name,
+        codigo: 'value_below_min',
+        mensagem: f.name + ' abaixo do minimo (' + f.min + ' ' + normalizeUnit(f.unit) + ').',
+      })
+    }
+    if (f.max !== undefined && String(f.max).trim() !== '' && n > Number(f.max)) {
+      problemas.push({
+        campo: f.name,
+        codigo: 'value_above_max',
+        mensagem: f.name + ' acima do maximo (' + f.max + ' ' + normalizeUnit(f.unit) + ').',
+      })
+    }
+  }
+  return problemas
+}
+
 module.exports = {
   compile: compile,
   normalizeUnit: normalizeUnit,
   contractFor: contractFor,
   calculateModel: calculateModel,
+  dimensaoDe: dimensaoDe,
+  DIMENSOES: DIMENSOES,
+  checkUnitsHomologadas: checkUnitsHomologadas,
+  checkRanges: checkRanges,
 }

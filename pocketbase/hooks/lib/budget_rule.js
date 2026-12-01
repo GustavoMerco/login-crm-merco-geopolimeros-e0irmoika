@@ -126,40 +126,145 @@ function contractFor(item, fields) {
   }
 }
 
+// Nomes de todos os campos que a regra le, inclusive dentro de condicoes.
+function collectInputs(node, acc) {
+  if (!node || typeof node !== 'object') return
+  if (node.type === 'input' && typeof node.name === 'string') {
+    acc[node.name] = true
+    return
+  }
+  const filhos = node.operands
+  if (Array.isArray(filhos)) {
+    for (let i = 0; i < filhos.length; i++) collectInputs(filhos[i], acc)
+  }
+}
+
 // Calcula todos os itens do modelo para um conjunto de valores da visita.
 // NAO grava nada: e a rota de calculo/simulacao da T2.18.
+//
+// STATUS DE CADA ITEM (defeito corrigido em 01/12/2026):
+//   calculado      - a regra rodou e o numero saiu.
+//   nao_informado  - a regra depende de campo que a visita pode deixar vazio
+//                    (required: false) e ele nao veio. NAO e falha: e uma secao
+//                    que o tecnico ainda nao preencheu. Antes isso aparecia em
+//                    vermelho e poluia a contagem ("5 de 8" com 3 erros falsos).
+//   falha          - negativa de verdade: unidade nao homologada, dimensao,
+//                    faixa, valor invalido, campo OBRIGATORIO ausente, formula
+//                    invalida. Mantem codigo e campo exatos (CA-2-12).
 function calculateModel(ENGINE, model, values) {
   const fields = Array.isArray(model.fields) ? model.fields : []
   const items = Array.isArray(model.items) ? model.items : []
   if (fields.length === 0) return { ok: false, error: 'O modelo nao tem campos definidos.' }
   if (items.length === 0) return { ok: false, error: 'O modelo nao tem itens definidos.' }
 
+  // Campos opcionais que a visita deixou vazios: nao viram zero nem erro.
+  const opcionaisVazios = []
+  // Campos OBRIGATORIOS vazios: bloqueiam tudo, como na negativa original.
+  const obrigatoriosVazios = []
+  for (let f = 0; f < fields.length; f++) {
+    const campo = fields[f]
+    const raw =
+      values && Object.prototype.hasOwnProperty.call(values, campo.name) ? values[campo.name] : undefined
+    const preenchido = raw !== undefined && raw !== null && String(raw).trim() !== ''
+    if (preenchido) continue
+    if (campo.required === true) obrigatoriosVazios.push(campo)
+    else opcionaisVazios.push(campo)
+  }
+
   const results = []
   let failures = 0
+  let calculados = 0
+  let naoInformados = 0
+
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     const label = String(item.label || 'item ' + (i + 1))
-    const compiled = compile(item.rule, 0)
-    if (!compiled.ok) {
-      failures++
-      results.push({ label: label, ok: false, erro: compiled.error, campo: 'formula' })
-      continue
-    }
-    const outcome = ENGINE.calculate(compiled.ast, contractFor(item, fields), values || {})
-    if (!outcome.ok) {
+
+    // Com campo obrigatorio faltando, o modelo inteiro nao fecha: o item nao
+    // pode sair como calculado nem como "secao nao preenchida".
+    if (obrigatoriosVazios.length > 0) {
+      const falta = obrigatoriosVazios[0]
       failures++
       results.push({
         label: label,
         ok: false,
+        status: 'falha',
+        erro:
+          'Informe ' + falta.name + ' (' + normalizeUnit(falta.unit) + '); ausencia nao vira zero.',
+        codigo: 'input_missing',
+        campo: falta.name,
+      })
+      continue
+    }
+
+    const compiled = compile(item.rule, 0)
+    if (!compiled.ok) {
+      failures++
+      results.push({
+        label: label,
+        ok: false,
+        status: 'falha',
+        erro: compiled.error,
+        codigo: 'formula_invalid',
+        campo: 'formula',
+      })
+      continue
+    }
+
+    // Quais entradas ESTA regra consome, para saber o que falta informar.
+    const consumidas = {}
+    collectInputs(compiled.ast, consumidas)
+    const faltaOpcional = []
+    for (let o = 0; o < opcionaisVazios.length; o++) {
+      if (consumidas[opcionaisVazios[o].name]) faltaOpcional.push(opcionaisVazios[o].name)
+    }
+    if (faltaOpcional.length > 0) {
+      naoInformados++
+      results.push({
+        label: label,
+        ok: false,
+        status: 'nao_informado',
+        faltando: faltaOpcional,
+        mensagem: 'Preencha ' + faltaOpcional.join(', ') + ' para calcular este item.',
+      })
+      continue
+    }
+
+    const outcome = ENGINE.calculate(compiled.ast, contractFor(item, fields), values || {})
+    if (!outcome.ok) {
+      // O motor ainda pode recusar por entrada opcional ausente quando ela entra
+      // por caminho indireto: trata como nao informado, nao como negativa.
+      if (outcome.codigo === 'input_missing' && outcome.campo && consumidas[outcome.campo]) {
+        const opcional = opcionaisVazios.some((c) => c.name === outcome.campo)
+        if (opcional) {
+          naoInformados++
+          results.push({
+            label: label,
+            ok: false,
+            status: 'nao_informado',
+            faltando: [outcome.campo],
+            mensagem: 'Preencha ' + outcome.campo + ' para calcular este item.',
+          })
+          continue
+        }
+      }
+      failures++
+      results.push({
+        label: label,
+        ok: false,
+        status: 'falha',
         erro: outcome.mensagem,
         codigo: outcome.codigo,
         campo: outcome.campo,
       })
       continue
     }
+
+    calculados++
     results.push({
       label: label,
       ok: true,
+      status: 'calculado',
       resultado: outcome.resultado,
       bruto: outcome.bruto,
       precisao: outcome.precisao,
@@ -168,7 +273,14 @@ function calculateModel(ENGINE, model, values) {
     })
   }
 
-  return { ok: true, itens: results, falhas: failures, total: results.length }
+  return {
+    ok: failures === 0,
+    itens: results,
+    falhas: failures,
+    calculados: calculados,
+    naoInformados: naoInformados,
+    total: results.length,
+  }
 }
 
 

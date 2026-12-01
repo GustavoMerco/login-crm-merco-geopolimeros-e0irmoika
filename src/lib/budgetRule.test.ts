@@ -129,7 +129,9 @@ describe('compilador do servidor (budget_rule.js)', () => {
       },
     ]
     const out = RULE.calculateModel(ENGINE, { fields: FIELDS, items: bad }, VALUES)
-    expect(out.ok).toBe(true)
+    // `ok` do conjunto reflete as falhas: um item quebrado nao pode deixar o
+    // resultado global parecendo bom (era o que mascarava o defeito de 01/12).
+    expect(out.ok).toBe(false)
     expect(out.falhas).toBe(1)
     expect(out.itens?.find((i) => i.label === 'Quebrado')?.ok).toBe(false)
     expect(Number(out.itens?.find((i) => i.label === 'Furos')?.resultado?.valor)).toBe(667)

@@ -1,10 +1,14 @@
 // T2.18 - GET /backend/v1/budget-models  (lista de modelos de orcamento)
 //
-// TUDO INLINE (01/12/2026). O runtime do Skip devolve "Invalid module" em
-// require de arquivo local (sonda /diag-require: hooksLib, rule e engine, os
-// tres com "Invalid module") e recusa funcao de topo usada no callback (QA de
-// integrations, 0.0.205). Por isso: uma rota por arquivo, zero require, C14
-// duplicada inline.
+// NOME DO ARQUIVO: `budget_list.js`, nao `budget_models_list.js`.
+// O nome que repete o prefixo da rota passa no QA (integrations ok) mas o
+// runtime NAO registra a rota: GET /backend/v1/budget-models respondia 404
+// "File not found" em 01/12/2026 enquanto diag_users.js no mesmo diretorio
+// respondia 200. Provado por token real no preview 0.0.211.
+//
+// TUDO INLINE: o runtime do Skip devolve "Invalid module" em require de arquivo
+// local (sonda /diag-require: hooksLib, rule e engine, os tres com "Invalid
+// module"). Por isso: uma rota por arquivo, zero require, C14 duplicada inline.
 
 routerAdd(
   'GET',

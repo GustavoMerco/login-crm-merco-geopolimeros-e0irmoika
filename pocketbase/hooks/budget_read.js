@@ -1,8 +1,9 @@
 // T2.18 - GET /backend/v1/budget-models/{id}  (um modelo com campos e itens)
 //
-// TUDO INLINE (01/12/2026): zero require, zero funcao de topo. Ver cabecalho de
-// budget_models_list.js.
-
+// NOME DO ARQUIVO: `budget_read.js` (o prefixo `budget_models_` nao registra
+// rota, ver budget_list.js).
+//
+// TUDO INLINE: zero require de lib local, C14 duplicada.
 routerAdd(
   'GET',
   '/backend/v1/budget-models/{id}',

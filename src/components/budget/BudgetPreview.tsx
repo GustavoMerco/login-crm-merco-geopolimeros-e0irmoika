@@ -7,6 +7,13 @@ import { Button, Notice } from '@/components/crm/ui'
 // T2.18 (fatia 2) — prévia da regra com os números da visita. O cálculo é do
 // servidor e não grava nada: mostra resultado, passos (origem de cada número)
 // e erro por item.
+//
+// 01/12/2026: item que depende de campo OPCIONAL vazio deixou de ser erro.
+// Antes a tela pintava de vermelho "Informe num_estacas; ausencia nao vira
+// zero" logo depois de calcular com área e altura — parecia defeito de cálculo,
+// mas era só uma seção que o técnico ainda não tinha preenchido. Agora aparece
+// em cinza, tracejada, com o campo que falta, e o cabeçalho separa
+// "calculados" de "aguardando dados opcionais" e de "com erro" de verdade.
 
 const inputClass =
   'mt-1 min-h-[40px] w-full rounded-lg border border-mg-line bg-mg-surface px-2 text-[13px] outline-none focus:border-mg-brand focus:ring-2 focus:ring-mg-brand/15'
@@ -43,6 +50,9 @@ export function BudgetPreview({
           <div key={index}>
             <label className={labelClass}>
               {field.name || `campo ${index + 1}`} ({normalizeUnit(field.unit) || '?'})
+              {field.required === false && (
+                <span className="ml-1 normal-case text-mg-muted">opcional</span>
+              )}
             </label>
             <input
               className={inputClass}
@@ -68,21 +78,37 @@ export function BudgetPreview({
       {calc && (
         <div className="mt-4 space-y-3">
           <p className="text-[13px] text-mg-muted">
-            Modelo {calc.modelo.code} v{calc.modelo.version} · {calc.total - calc.falhas} de{' '}
-            {calc.total} itens calculados
+            Modelo {calc.modelo.code} v{calc.modelo.version} ·{' '}
+            {calc.calculados ?? calc.total - calc.falhas} de {calc.total} itens calculados
+            {calc.naoInformados > 0 && <> · {calc.naoInformados} aguardando dados opcionais</>}
+            {calc.falhas > 0 && <span className="text-mg-crit"> · {calc.falhas} com erro</span>}
           </p>
           {calc.itens.map((item) => (
-            <div key={item.label} className="rounded-lg border border-mg-line p-3">
+            <div
+              key={item.label}
+              className={
+                item.status === 'nao_informado'
+                  ? 'rounded-lg border border-dashed border-mg-line p-3 opacity-70'
+                  : 'rounded-lg border border-mg-line p-3'
+              }
+            >
               <p className="font-semibold text-mg-ink">
                 {item.label}:{' '}
                 {item.ok ? (
                   <span className="text-mg-brand">
                     {item.resultado?.valor} {item.resultado?.unidade}
                   </span>
+                ) : item.status === 'nao_informado' ? (
+                  <span className="text-mg-muted">{item.mensagem}</span>
                 ) : (
                   <span className="text-mg-crit">{item.erro}</span>
                 )}
               </p>
+              {item.status === 'nao_informado' && (
+                <p className="mt-1 text-[11px] uppercase tracking-wide text-mg-muted">
+                  Não informado
+                </p>
+              )}
               {item.passos && item.passos.length > 0 && (
                 <ol className="mt-2 space-y-1 text-[12px] text-mg-muted">
                   {item.passos.map((step) => (

@@ -6,7 +6,7 @@
 //
 // As quantidades nao usam o motor decimal da T2.5 (aquele e para preco, com
 // aritmetica exata). Aqui sao contagens e volumes com 0-2 casas, e a paridade e
-// provada contra duas propostas reais em src/lib/budgetCalcParity.test.ts.
+// provada contra duas propostas reais em src/lib/budgetRealCases.test.ts.
 
 routerAdd(
   'POST',
@@ -173,19 +173,69 @@ routerAdd(
       })
     }
 
+    // Campos opcionais (required: false) que a visita deixou em branco. NAO sao
+    // falha: sao secoes que o tecnico ainda nao preencheu. Antes viravam erro
+    // vermelho e sujavam a contagem ("5 de 8" com 3 erros falsos) - defeito
+    // visto na tela em 01/12/2026.
+    const opcionaisVazios = []
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i]
+      if (f.required === true) continue
+      const raw = Object.prototype.hasOwnProperty.call(valores, f.name)
+        ? valores[f.name]
+        : undefined
+      const preenchido = raw !== undefined && raw !== null && String(raw).trim() !== ''
+      if (!preenchido) opcionaisVazios.push(f.name)
+    }
+
+    // Nomes de campo que a regra le, inclusive dentro de condicoes.
+    const camposUsados = (expr, acc) => {
+      if (!expr || typeof expr !== 'object') return acc
+      if (expr.kind === 'field' && typeof expr.field === 'string') {
+        acc[expr.field.trim()] = true
+        return acc
+      }
+      if (expr.kind === 'if' && typeof expr.field === 'string') acc[expr.field.trim()] = true
+      camposUsados(expr.left, acc)
+      camposUsados(expr.right, acc)
+      camposUsados(expr.operand, acc)
+      camposUsados(expr.then, acc)
+      camposUsados(expr.otherwise, acc)
+      return acc
+    }
+
     const resultados = []
     let falhas = 0
+    let calculados = 0
+    let naoInformados = 0
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
       const label = String(item.label || 'item ' + (i + 1))
+
+      const usados = camposUsados(item.rule, {})
+      const falta = opcionaisVazios.filter((nome) => usados[nome] === true)
+      if (falta.length > 0) {
+        naoInformados++
+        resultados.push({
+          label: label,
+          ok: false,
+          status: 'nao_informado',
+          faltando: falta,
+          mensagem: 'Preencha ' + falta.join(', ') + ' para calcular este item.',
+        })
+        continue
+      }
+
       try {
         const bruto = avaliar(item.rule)
         const casas = typeof item.precision === 'number' ? item.precision : 2
         const modo = item.rounding || 'half-up'
         const valor = arredondar(bruto, casas, modo)
+        calculados++
         resultados.push({
           label: label,
           ok: true,
+          status: 'calculado',
           resultado: { valor: valor.toFixed(casas), unidade: normalizar(item.output_unit) },
           bruto: String(bruto),
           precisao: casas,
@@ -197,6 +247,7 @@ routerAdd(
         resultados.push({
           label: label,
           ok: false,
+          status: 'falha',
           erro: String(err && err.message ? err.message : err),
           campo: 'formula',
         })
@@ -211,6 +262,8 @@ routerAdd(
       modelo: { id: r.id, code: r.getString('code'), version: r.getInt('version') },
       itens: resultados,
       falhas: falhas,
+      calculados: calculados,
+      naoInformados: naoInformados,
       total: resultados.length,
       calculadoEm: new Date().toISOString(),
     })

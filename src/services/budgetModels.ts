@@ -45,6 +45,9 @@ export type BudgetStep = {
 export type BudgetItemResult = {
   label: string
   ok: boolean
+  status?: 'calculado' | 'nao_informado' | 'falha'
+  mensagem?: string
+  faltando?: string[]
   erro?: string
   codigo?: string
   campo?: string
@@ -62,6 +65,8 @@ export type BudgetCalculation = {
   modelo: { id: string; code: string; version: number }
   itens: BudgetItemResult[]
   falhas: number
+  calculados: number
+  naoInformados: number
   total: number
   calculadoEm: string
 }

@@ -166,6 +166,20 @@ routerAdd(
       })
     }
 
+    // C14/T2.16/T2.17: unidade usada no modelo precisa existir e estar
+    // homologada no cadastro tecnico; dimensao do cadastro tem de bater com o
+    // codigo (m2 = area, kg/m2 = massa/area). Negativa com o campo exato.
+    const problemasUnidade = RULE.checkUnitsHomologadas($app, cleanFields, cleanItems)
+    if (problemasUnidade.length > 0) {
+      const primeiro = problemasUnidade[0]
+      return e.json(400, {
+        error: primeiro.mensagem,
+        reason: primeiro.codigo,
+        field: primeiro.campo,
+        problemas: problemasUnidade,
+      })
+    }
+
     // Versao nova a cada gravacao do mesmo codigo: o modelo e historico, e a
     // T2.19 precisa apontar a versao exata que foi conferida.
     const previous = $app.findRecordsByFilter(
@@ -228,7 +242,27 @@ routerAdd(
     }
 
     const values = body.values && typeof body.values === 'object' ? body.values : {}
-    const outcome = RULE.calculateModel(ENGINE, { fields: parse(r.getString('fields')), items: parse(r.getString('items')) }, values)
+    const fields = parse(r.getString('fields'))
+    const items = parse(r.getString('items'))
+
+    // Negativas do calculo, cada uma com o campo exato (CA-2-12):
+    const problemas = []
+    const deFaixa = RULE.checkRanges(fields, values)
+    for (let i = 0; i < deFaixa.length; i++) problemas.push(deFaixa[i])
+    const deUnidade = RULE.checkUnitsHomologadas($app, fields, items)
+    for (let j = 0; j < deUnidade.length; j++) problemas.push(deUnidade[j])
+    if (problemas.length > 0) {
+      return e.json(400, {
+        error: problemas[0].mensagem,
+        reason: problemas[0].codigo,
+        field: problemas[0].campo,
+        modo: 'simulacao',
+        aprovacao: false,
+        problemas: problemas,
+      })
+    }
+
+    const outcome = RULE.calculateModel(ENGINE, { fields: fields, items: items }, values)
     if (!outcome.ok) return e.badRequestError(outcome.error)
 
     // Calculo NAO grava: nao cria orcamento, nao abre gate, nao aprova nada.

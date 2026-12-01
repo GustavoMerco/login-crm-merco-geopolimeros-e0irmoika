@@ -176,7 +176,16 @@ function calculateModel(ENGINE, model, values) {
 
 // Lista fechada de dimensoes homologadas (migration 0050). A dimensao da
 // unidade e declarada, nao inferida do texto.
-const DIMENSOES = ['area', 'massa', 'comprimento', 'volume', 'massa/area', 'tempo', 'adimensional']
+const DIMENSOES = [
+  'area',
+  'massa',
+  'comprimento',
+  'volume',
+  'massa/area',
+  'massa/volume',
+  'tempo',
+  'adimensional',
+]
 
 // Decompoe um codigo de unidade (m2, kg/m2, cm) nos expoentes de cada unidade
 // base. Mesma convencao do motor: "m2" = m^2, "kg/m2" = kg.m-2.
@@ -222,24 +231,39 @@ function mesmaDimensao(a, b) {
 // codigo nao corresponde a nenhuma dimensao conhecida (unidade inventada).
 function dimensaoDe(unit) {
   const dims = decompose(unit)
-  if (!dims) return '__invalida__'
+  if (!dims) return ''
   if (Object.keys(dims).length === 0) return 'adimensional'
   if (mesmaDimensao(dims, AREA)) return 'area'
   if (mesmaDimensao(dims, VOLUME)) return 'volume'
   if (mesmaDimensao(dims, COMPRIMENTO)) return 'comprimento'
   if (mesmaDimensao(dims, MASSA)) return 'massa'
-  // kg/m2 = massa/area
+  // kg/m2 = massa/area ; kg/m3 = massa/volume
   if (mesmaDimensao(dims, { kg: 1, m: -2 })) return 'massa/area'
+  if (mesmaDimensao(dims, { kg: 1, m: -3 })) return 'massa/volume'
+  // Contagem (un, und, unid, pc, pç) e adimensional: e uma quantidade de pecas,
+  // nao uma grandeza fisica. Sem isso, "ralos em un" nao teria unidade valida.
+  if (/^(un|und|unid|unidade|pc|pcs)$/i.test(normalizeUnit(unit))) return 'adimensional'
   // Prefixos SI (cm, mm, dm, km) sao comprimento; t (tonelada) e massa.
+  // Tempo: h, dia, min, s. Nao entra na analise dimensional do motor (que nao
+  // tem operacao com tempo), mas o cadastro tecnico a distingue.
+  if (mesmaDimensao(dims, { h: 1 }) || mesmaDimensao(dims, { dia: 1 })) return 'tempo'
   var bases = Object.keys(dims)
   if (bases.length === 1) {
     var base = bases[0]
     var exp = dims[base]
-    if (/^(mm|cm|dm|km|hm|dam)$/.test(base)) return exp === 1 ? 'comprimento' : ''
+    // Comprimento e seus multiplos: expoente 2 vira area, 3 vira volume
+    // (cm2 = area, mm3 = volume). O expoente vem do codigo, nao do prefixo.
+    if (/^(mm|cm|dm|km|hm|dam|m)$/.test(base)) {
+      if (exp === 1) return 'comprimento'
+      if (exp === 2) return 'area'
+      if (exp === 3) return 'volume'
+      return ''
+    }
     if (/^(g|mg|t)$/.test(base)) return exp === 1 ? 'massa' : ''
-    if (/^(cm|mm)2$/.test(base)) return exp === 2 ? 'area' : ''
-    if (/^(cm|mm)3$/.test(base)) return exp === 3 ? 'volume' : ''
     if (/^(ml|l|lt)$/.test(base)) return exp === 1 ? 'volume' : ''
+    if (/^(h|hs|hora|horas|dia|dias|d|min|minuto|minutos|s|seg|segundos)$/i.test(base)) {
+      return exp === 1 ? 'tempo' : ''
+    }
   }
   return ''
 }
@@ -282,7 +306,7 @@ function checkUnitsHomologadas(app, fields, items) {
     }
     var declarada = codigos[unit]
     var derivada = dimensaoDe(unit)
-    if (derivada && derivada !== '__invalida__' && declarada !== derivada) {
+    if (derivada && declarada !== derivada) {
       problemas.push({
         campo: onde,
         codigo: 'unit_dimension_mismatch',

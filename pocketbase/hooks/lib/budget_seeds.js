@@ -140,12 +140,43 @@ const POLI_ITEMS = [
     rule: op('mul', fld('area_primer_normal'), lit('0.4', 'kg/m2')),
   },
   {
+    // W16: ROUNDUP(kg de primer normal / (balde 10 kg + lata 5 kg)).
+    // Conferido na proposta Blue Tree: 79,6 kg -> 6 kits.
+    label: 'Kits de primer normal',
+    output_unit: '1',
+    precision: 0,
+    rounding: 'up',
+    rule: rup(
+      op(
+        'div',
+        op('mul', fld('area_primer_normal'), lit('0.4', 'kg/m2')),
+        lit('15', 'kg'),
+      ),
+      0,
+    ),
+  },
+  {
     // V17: primer metalico = area / 18 m2/kg
     label: 'Primer metalico (kg)',
     output_unit: 'kg',
     precision: 2,
     rounding: 'half-up',
     rule: op('div', fld('area_primer_metalico'), lit('18', 'm2/kg')),
+  },
+  {
+    // W17: ROUNDUP(kg / (5,4 kg lado A + 0,76 kg lado B)). Zero da zero kit.
+    label: 'Kits de primer metalico',
+    output_unit: '1',
+    precision: 0,
+    rounding: 'up',
+    rule: rup(
+      op(
+        'div',
+        op('div', fld('area_primer_metalico'), lit('18', 'm2/kg')),
+        lit('6.16', 'kg'),
+      ),
+      0,
+    ),
   },
 ]
 

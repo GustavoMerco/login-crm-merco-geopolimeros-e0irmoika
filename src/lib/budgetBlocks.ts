@@ -95,6 +95,18 @@ export function normalizeUnit(raw: string): string {
     .replace(/[·.]/g, '.')
 }
 
+// Rótulo de unidade para a TELA. O motor usa o código ("1", "m2", "m3") e o
+// código é o que se grava; mas "1" é o código de adimensional — imprimi-lo cru
+// fazia o resultado de contagem aparecer como "17 1", "667 1" e "1 1" (defeito
+// visto pelo Paulo em 01/12/2026). Contagem mostra "un" e adimensional em si
+// não mostra nada. O que é grandeza continua exatamente como está.
+export function unitLabel(raw: string): string {
+  const code = normalizeUnit(raw)
+  if (!code || code === '1') return ''
+  if (/^(un|und|unid|unidade|pc|pcs)$/i.test(code)) return 'un'
+  return code
+}
+
 export type Compiled = { ok: boolean; ast?: Record<string, unknown>; error?: string }
 
 // Compila um bloco para o AST do motor. O servidor tem a cópia autoritativa
@@ -183,7 +195,10 @@ export function compileExpr(expr: BudgetExpr, depth = 0): Compiled {
 // arredondar para cima com 0 casas").
 export function describeExpr(expr: BudgetExpr): string {
   if (expr.kind === 'field') return expr.field || '(campo)'
-  if (expr.kind === 'number') return `${expr.value} ${normalizeUnit(expr.unit || '1')}`
+  if (expr.kind === 'number') {
+    const unidade = unitLabel(expr.unit || '1')
+    return unidade ? `${expr.value} ${unidade}` : expr.value
+  }
   if (expr.kind === 'op') {
     return `(${describeExpr(expr.left)} ${SYMBOL[expr.op]} ${describeExpr(expr.right)})`
   }
@@ -191,9 +206,10 @@ export function describeExpr(expr: BudgetExpr): string {
     return `${OPERATIONS_LABEL[expr.op]} (${describeExpr(expr.operand)}) em ${expr.places} casas`
   }
   if (expr.kind === 'sqrt') return `raiz de (${describeExpr(expr.operand)})`
-  return `se ${expr.field} ${SYMBOL[expr.compare]} ${expr.value} ${normalizeUnit(
-    expr.unit || '1',
-  )} então (${describeExpr(expr.then)}) senão (${describeExpr(expr.otherwise)})`
+  const unidadeCond = unitLabel(expr.unit || '1')
+  return `se ${expr.field} ${SYMBOL[expr.compare]} ${expr.value}${
+    unidadeCond ? ` ${unidadeCond}` : ''
+  } então (${describeExpr(expr.then)}) senão (${describeExpr(expr.otherwise)})`
 }
 
 // Valida o modelo inteiro antes de gravar. Devolve o primeiro problema com o

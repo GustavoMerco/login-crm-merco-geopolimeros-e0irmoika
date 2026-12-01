@@ -37,8 +37,12 @@ describe('dimensao derivada do codigo da unidade (C7)', () => {
     expect(RULE.dimensaoDe('1')).toBe('adimensional')
   })
 
-  it('nao inventa dimensao para codigo desconhecido', () => {
-    expect(RULE.dimensaoDe('un')).toBe('')
+  it('contagem e adimensional; codigo inventado nao tem dimensao', () => {
+    // Decisao de 01/12/2026: contagem (un) e adimensional, para "ralos em un"
+    // ter unidade valida. Codigo que nao corresponde a grandeza nenhuma continua
+    // sem dimensao e e recusado no cadastro.
+    expect(RULE.dimensaoDe('un')).toBe('adimensional')
+    expect(RULE.dimensaoDe('galão')).toBe('')
     expect(RULE.dimensaoDe('x/y/z')).toBe('')
   })
 })

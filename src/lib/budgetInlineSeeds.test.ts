@@ -71,7 +71,6 @@ function rodarMigracao(): Gravado[] {
   if (fim === -1) throw new Error('Nao consegui extrair o corpo da migration')
 
   const corpo = fonte.slice(corpoInicio, fim)
-  new Function('app', 'Record', `(${corpo})(app)`) as (a: unknown, R: unknown) => void as any
   const executar = new Function('app', 'Record', `(${corpo})(app)`) as (
     a: unknown,
     R: unknown,

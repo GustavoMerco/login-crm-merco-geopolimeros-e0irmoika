@@ -7,14 +7,23 @@
 //
 // Carregado no JSVM a partir dos handlers (o JSVM nao expoe top-level - T1.10).
 
+// Corrigido em 01/12/2026: o runtime do Skip recusa filtro com placeholders
+// `{:role}`/`{:module}` vindos de bind params e devolve "Invalid module" (erro
+// do proprio JSVM ao montar o bind, nao do nome do modulo). Era por isso que
+// GET /backend/v1/budget-models respondia "Something went wrong" na tela.
+// A interpolacao abaixo usa aspas simples escapadas e valores de lista fechada
+// (perfis conhecidos e modulos da migration 0051), nunca texto livre do usuario.
+function quote(value) {
+  return String(value === undefined || value === null ? '' : value).replace(/'/g, "''")
+}
+
 function findRows(app, role, mod) {
   return app.findRecordsByFilter(
     'role_permissions',
-    'role = {:role} && module = {:module}',
+    "role = '" + quote(role) + "' && module = '" + quote(mod) + "'",
     '',
     1,
     0,
-    { role: role, module: mod },
   )
 }
 

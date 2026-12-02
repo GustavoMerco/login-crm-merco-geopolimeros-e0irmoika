@@ -7,7 +7,11 @@ import { getCatalogItems, type CatalogItemRecord } from '@/services/catalog'
 import {
   createComposition,
   getCompositions,
+  getUsableCompositions,
+  homologateComposition,
   type CompositionListItem,
+  type HomologateError,
+  type UsableCompositionResponse,
 } from '@/services/compositions'
 import { getUnits, type UnitRecord } from '@/services/units'
 import { getTechSheets, type TechSheetParameter, type TechSheetRecord } from '@/services/techSheets'
@@ -88,6 +92,15 @@ export default function CompositionLibrary() {
   const [units, setUnits] = useState<UnitRecord[]>([])
   const [unitsError, setUnitsError] = useState<string | null>(null)
   const [isLoadingUnits, setIsLoadingUnits] = useState(false)
+  // T2.4: versões utilizáveis (homologada + família + vigente) e homologação.
+  const [usable, setUsable] = useState<UsableCompositionResponse | null>(null)
+  const [usableError, setUsableError] = useState<string | null>(null)
+  const [isLoadingUsable, setIsLoadingUsable] = useState(true)
+  const [homologatingId, setHomologatingId] = useState<string | null>(null)
+  const [homologateErro, setHomologateErro] = useState<(HomologateError & { id: string }) | null>(
+    null,
+  )
+
 
   useEffect(() => {
     let active = true
@@ -102,6 +115,7 @@ export default function CompositionLibrary() {
       active = false
     }
   }, [])
+
 
   const loadCompositions = useCallback(async () => {
     setIsLoadingCompositions(true)
@@ -168,11 +182,29 @@ export default function CompositionLibrary() {
     }
   }, [])
 
+  // T2.4: só o que o servidor considera utilizável. Declarado ANTES dos efeitos
+  // que o usam — usar `const` antes da declaração derruba a árvore inteira
+  // (TDZ: ReferenceError em tempo de execução, o app inteiro fica vazio).
+  const loadUsable = useCallback(async () => {
+    setIsLoadingUsable(true)
+    try {
+      const result = await getUsableCompositions()
+      setUsable(result)
+      setUsableError(null)
+    } catch (error: unknown) {
+      setUsable(null)
+      setUsableError(getErrorMessage(error))
+    } finally {
+      setIsLoadingUsable(false)
+    }
+  }, [])
+
   useEffect(() => {
     void loadCompositions()
     void loadCatalogItems()
     void loadUnits()
-  }, [loadCompositions, loadCatalogItems, loadUnits])
+    void loadUsable()
+  }, [loadCompositions, loadCatalogItems, loadUnits, loadUsable])
 
   useEffect(() => {
     if (!opportunityContext) {
@@ -279,6 +311,33 @@ export default function CompositionLibrary() {
       { items: catalogItems, loading: isLoadingCatalogItems, error: catalogItemsError },
       compositionForm.catalog_item_id,
     )
+
+  const handleHomologate = async (id: string) => {
+    setHomologatingId(id)
+    setHomologateErro(null)
+    setCompositionInfo(null)
+    try {
+      const result = await homologateComposition(id)
+      const extra = result.previousInactivated
+        ? ` A versão ${result.previousInactivated.version} foi inativada.`
+        : ''
+      setCompositionInfo(
+        `${result.code} v${result.version} homologada. Ela já aparece como versão utilizável.${extra}`,
+      )
+      await Promise.all([loadCompositions(), loadUsable()])
+    } catch (error: unknown) {
+      // O servidor devolve o que falta. "Erro ao homologar" sem isso obrigaria
+      // a pessoa a adivinhar a causa.
+      const detalhe = (error as { response?: { data?: HomologateError } })?.response?.data
+      if (detalhe && detalhe.reason) {
+        setHomologateErro({ ...detalhe, id })
+      } else {
+        setHomologateErro({ id, error: getErrorMessage(error), reason: 'unknown' })
+      }
+    } finally {
+      setHomologatingId(null)
+    }
+  }
 
   const handleCompositionSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -404,6 +463,96 @@ export default function CompositionLibrary() {
         </div>
       )}
 
+      {/* T2.4 — versões utilizáveis: só o que o servidor libera */}
+      <div className="mb-6">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-[15px] font-bold text-mg-ink">Versões utilizáveis</h3>
+          <button
+            type="button"
+            onClick={() => void loadUsable()}
+            disabled={isLoadingUsable}
+            className="min-h-[44px] rounded-lg border border-mg-line-strong bg-mg-surface px-4 text-sm font-semibold text-mg-brand-strong hover:bg-mg-brand-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-mg-brand disabled:opacity-60"
+          >
+            {isLoadingUsable ? 'Atualizando…' : 'Atualizar utilizáveis'}
+          </button>
+        </div>
+
+        {isLoadingUsable ? (
+          <p className="text-[13px] text-mg-muted" role="status" aria-live="polite">
+            Carregando versões utilizáveis…
+          </p>
+        ) : usableError ? (
+          <div
+            className="rounded-[12px] border border-mg-crit-line bg-mg-crit-bg p-4 text-sm text-mg-crit"
+            role="alert"
+          >
+            <p>Não foi possível consultar as versões utilizáveis.</p>
+            <p className="mt-1">{usableError}</p>
+          </div>
+        ) : !usable || usable.count === 0 ? (
+          <div className="rounded-[12px] border border-mg-line bg-mg-surface-2 p-4" role="status">
+            <p className="text-[13px] font-semibold text-mg-ink">
+              Nenhuma versão utilizável hoje
+              {usable?.family ? ` em ${usable.family}` : ''}.
+            </p>
+            {usable && usable.outOfWindow.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-[12px] text-mg-muted">
+                {usable.outOfWindow.map((item) => (
+                  <li key={item.id}>
+                    {item.code} v{item.version} —{' '}
+                    {item.reason === 'vencida'
+                      ? `vigência terminou em ${item.validUntil}`
+                      : item.reason === 'ainda_nao_vigente'
+                        ? `vigência começa em ${item.validFrom}`
+                        : 'vigência incompleta: informe início e fim'}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-[12px] text-mg-muted">
+                Nenhuma versão homologada nesta família. Homologue um rascunho abaixo; a homologação
+                exige o caso de referência aprovado.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2" aria-label="Versões utilizáveis para montar a solução">
+            {usable.items.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-[12px] border border-mg-brand bg-mg-brand-soft p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[13px] font-semibold text-mg-ink">
+                    {item.code} · v{item.version} ·{' '}
+                    <span className="font-normal text-mg-muted">{item.family}</span>
+                  </p>
+                  <span className="inline-block shrink-0 rounded-full bg-mg-brand px-2.5 py-1 text-[11px] font-bold text-white">
+                    UTILIZÁVEL
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-mg-muted">
+                  {item.outputUnit} · {item.inputsCount} insumo(s) · {item.resourcesCount}{' '}
+                  recurso(s) · vigente de {item.validFrom} a {item.validUntil} · fonte:{' '}
+                  {item.source}
+                </p>
+                <p className="mt-1 text-[12px] text-mg-muted">
+                  {item.referenceCase && item.referenceCase.status === 'aprovado' ? (
+                    <>
+                      Caso de referência{' '}
+                      <strong className="text-mg-brand">{item.referenceCase.label}</strong> aprovado
+                      {item.referenceCase.lastRunAt ? ` em ${item.referenceCase.lastRunAt}` : ''}.
+                    </>
+                  ) : (
+                    <>Sem caso de referência aprovado registrado para esta versão.</>
+                  )}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="mb-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-[15px] font-bold text-mg-ink">Versões registradas</h3>
@@ -427,37 +576,96 @@ export default function CompositionLibrary() {
         ) : (
           <div className="space-y-2" aria-label="Versões de composição salvas">
             {compositions.map((composition) => (
-              <div
-                key={composition.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-mg-line bg-mg-surface-2 p-3.5"
-              >
-                <div className="min-w-0">
-                  <p className="text-[13px] font-semibold text-mg-ink">
-                    {composition.code} · v{composition.version} ·{' '}
-                    <span className="font-normal text-mg-muted">{composition.family}</span>
-                  </p>
-                  <p className="text-[12px] text-mg-muted">
-                    {composition.outputUnit} · {composition.inputsCount} insumo(s) ·{' '}
-                    {composition.resourcesCount} recurso(s) · vigência {composition.validFrom} a{' '}
-                    {composition.validUntil} · fonte: {composition.source}
-                  </p>
+              <React.Fragment key={composition.id}>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-mg-line bg-mg-surface-2 p-3.5">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-mg-ink">
+                      {composition.code} · v{composition.version} ·{' '}
+                      <span className="font-normal text-mg-muted">{composition.family}</span>
+                    </p>
+                    <p className="text-[12px] text-mg-muted">
+                      {composition.outputUnit} · {composition.inputsCount} insumo(s) ·{' '}
+                      {composition.resourcesCount} recurso(s) · vigência {composition.validFrom} a{' '}
+                      {composition.validUntil} · fonte: {composition.source}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span
+                      className={`inline-block shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        composition.status === 'homologado'
+                          ? 'bg-mg-brand-soft text-mg-brand'
+                          : composition.status === 'inativo'
+                            ? 'bg-mg-surface-2 text-mg-muted'
+                            : 'bg-mg-warn-bg text-mg-warn'
+                      }`}
+                    >
+                      {composition.status === 'homologado'
+                        ? 'HOMOLOGADO'
+                        : composition.status === 'inativo'
+                          ? 'INATIVO'
+                          : 'RASCUNHO'}
+                    </span>
+                    {composition.status === 'rascunho' && canManageCompositions && (
+                      <button
+                        type="button"
+                        onClick={() => void handleHomologate(composition.id)}
+                        disabled={homologatingId !== null}
+                        className="min-h-[44px] rounded-lg border border-mg-brand bg-mg-surface px-4 text-sm font-semibold text-mg-brand-strong hover:bg-mg-brand-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-mg-brand disabled:opacity-60"
+                      >
+                        {homologatingId === composition.id ? 'Homologando…' : 'Homologar'}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span
-                  className={`inline-block shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                    composition.status === 'homologado'
-                      ? 'bg-mg-brand-soft text-mg-brand'
-                      : composition.status === 'inativo'
-                        ? 'bg-mg-surface-2 text-mg-muted'
-                        : 'bg-mg-warn-bg text-mg-warn'
-                  }`}
-                >
-                  {composition.status === 'homologado'
-                    ? 'HOMOLOGADO'
-                    : composition.status === 'inativo'
-                      ? 'INATIVO'
-                      : 'RASCUNHO'}
-                </span>
-              </div>
+                {composition.status === 'rascunho' && canManageCompositions && (
+                  <p className="mt-2 text-[12px] text-mg-muted">
+                    Homologar exige contrato completo e a fixture registrada (
+                    {composition.fixtureRef || 'sem fixture'}). A versão só aparece como
+                    utilizável depois de homologada.
+                  </p>
+                )}
+                {homologateErro && homologateErro.id === composition.id && (
+                  <div
+                    className="mt-2 rounded-[10px] border border-mg-crit-line bg-mg-crit-bg p-3 text-[12px] text-mg-crit"
+                    role="alert"
+                    aria-live="assertive"
+                  >
+                    <p className="font-semibold">{homologateErro.error}</p>
+                    {homologateErro.missing && homologateErro.missing.length > 0 && (
+                      <ul className="mt-1.5 list-disc pl-4">
+                        {homologateErro.missing.map((campo) => (
+                          <li key={campo.field}>
+                            {campo.label}
+                            {campo.reason === 'invalid_value'
+                              ? ' — valor inválido'
+                              : campo.reason === 'unit_not_homologado'
+                                ? ' — unidade não homologada'
+                                : campo.reason === 'too_long'
+                                  ? ' — texto longo demais'
+                                  : ' — não informado'}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {homologateErro.cases && homologateErro.cases.length > 0 && (
+                      <ul className="mt-1.5 list-disc pl-4">
+                        {homologateErro.cases.map((caso) => (
+                          <li key={caso.id}>
+                            {caso.label} —{' '}
+                            {caso.status === 'reprovado' ? 'reprovado' : 'não executado'}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {homologateErro.reason === 'reference_case_absent' && (
+                      <p className="mt-1.5">
+                        Registre o caso em Administração → Modelos de orçamento, painel de
+                        conferência, e execute a conferência antes de homologar.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </React.Fragment>
             ))}
           </div>
         )}

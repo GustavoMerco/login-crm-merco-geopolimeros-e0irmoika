@@ -27,6 +27,7 @@ import {
 import { Button, DeadlinePill, JourneyRuler, Notice, Panel, StagePill } from '@/components/crm/ui'
 import TechSheet from '@/pages/TechSheet'
 import CompositionLibrary from '@/pages/CompositionLibrary'
+import { PendencyPanelView } from '@/components/dimensioning/PendencyPanel'
 
 // Card da oportunidade: a jornada inteira num lugar só. As abas reaproveitam
 // as páginas existentes (Ficha, Biblioteca) no contexto ?oportunidade=, sem
@@ -34,6 +35,7 @@ import CompositionLibrary from '@/pages/CompositionLibrary'
 const TAB_LABELS: Record<CardTab, string> = {
   resumo: 'Resumo',
   ficha: 'Ficha técnica',
+  dimensionamento: 'Dimensionamento',
   composicoes: 'Composições',
   proposta: 'Proposta',
   historico: 'Histórico',
@@ -431,6 +433,14 @@ export default function OpportunityCard() {
         )}
 
         {tab === 'ficha' && <TechSheet embedded />}
+        {tab === 'dimensionamento' && (
+          // T2.20: a solução multi-item vive aqui (C8/D-UX-01: aba do card, não
+          // item de menu novo).
+          <div className="grid gap-4">
+            <SolutionBuilder opportunityId={opportunityId} />
+            <PendencyPanelView opportunityId={opportunityId} />
+          </div>
+        )}
 
         {tab === 'composicoes' && <CompositionLibrary />}
 

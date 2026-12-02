@@ -469,7 +469,7 @@ export function computeMetrics(cards: PipelineCard[]): PipelineMetrics {
 }
 
 // ---------- endereço do card ----------
-export const CARD_TABS = ['resumo', 'ficha', 'composicoes', 'proposta', 'historico'] as const
+export const CARD_TABS = ['resumo', 'ficha', 'dimensionamento', 'composicoes', 'proposta', 'historico'] as const
 export type CardTab = (typeof CARD_TABS)[number]
 
 export function cardUrl(opportunityId: string, tab: CardTab = 'resumo'): string {

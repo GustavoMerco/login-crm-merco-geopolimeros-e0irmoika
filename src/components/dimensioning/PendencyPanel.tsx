@@ -96,7 +96,7 @@ export function PendencyPanelView({ opportunityId, onStatus }: Props) {
         <button
           type="button"
           onClick={() => void carregar()}
-          className="text-[12px] font-semibold text-mg-brand underline"
+          className="min-h-[44px] px-2 py-2 text-[12px] font-semibold text-mg-brand underline"
         >
           Atualizar
         </button>

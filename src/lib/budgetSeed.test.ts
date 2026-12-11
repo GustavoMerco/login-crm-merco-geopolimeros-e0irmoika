@@ -24,7 +24,14 @@ const RULE = (() => {
     ) => {
       ok: boolean
       falhas: number
-      itens: Array<{ label: string; ok: boolean; erro?: string; resultado?: { valor: string } }>
+      itens: Array<{
+        label: string
+        ok: boolean
+        status?: string
+        codigo?: string
+        erro?: string
+        resultado?: { valor: string }
+      }>
     }
   }
 })()

@@ -56,82 +56,62 @@ const SEEDS = load('lib/budget_seeds.js') as unknown as {
 }
 const modelo = (code: string) => SEEDS.MODELOS.find((m) => m.code === code)!
 
-describe('geotecnia — visita so com area e altura', () => {
-  // E exatamente o que o Paulo fez na tela: area 1000 m2, altura 10 cm.
-  const SO_AREA_E_ALTURA = { area: '1000', altura_cm: '10' }
-
-  it('as 3 secao-opcionais ficam "nao_informado", nao em falha', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), SO_AREA_E_ALTURA)
-
-    for (const label of ['Kits de estaca', 'Batidas', 'Kits de solucao']) {
-      const item = out.itens.find((i) => i.label === label)!
-      expect(item.status, `${label} deveria ser nao_informado`).toBe('nao_informado')
-      expect(item.ok, `${label} nao pode ser contado como falha`).toBe(false)
+// T2.28 (10/12/2026): o bloco A deixou de ser UM modelo de seis campos e virou
+// TRES modelos independentes (nivelamento, estaqueamento, preenchimento), porque
+// uma proposta real pode ter so uma delas. Entao "campo opcional vazio" agora
+// existe so na poliureia (os dois primers). Nas tres da geotecnia, toda entrada
+// e obrigatoria PARA AQUELA composicao - e falta-la recusa so ela, sem derrubar
+// as outras.
+describe('geotecnia — cada composicao sozinha', () => {
+  it('cada uma calcula sem depender das entradas das outras', () => {
+    const casos: Array<[string, Record<string, string>, string, string]> = [
+      ['geotecnia-nivelamento', { area: '1000', altura_cm: '5' }, 'Kits de nivelamento', '9'],
+      ['geotecnia-estaqueamento', { metros_estaca: '36' }, 'Kits de estaca', '1'],
+      ['geotecnia-preenchimento', { area: '1000', batidas: '1' }, 'Kits de preenchimento', '1'],
+    ]
+    for (const [code, values, label, esperado] of casos) {
+      const out = RULE.calculateModel(ENGINE, modelo(code), values)
+      expect({ code, ok: out.ok }).toEqual({ code, ok: true })
+      expect({ code, valor: out.itens.find((i) => i.label === label)?.resultado?.valor }).toEqual({
+        code,
+        valor: esperado,
+      })
     }
   })
 
-  it('nenhuma falha quando o que falta e campo opcional', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), SO_AREA_E_ALTURA)
-    expect(out.falhas).toBe(0)
+  it('falta a SUA entrada recusa so ela (input_missing, nao nao_informado)', () => {
+    const casos: Array<[string, string]> = [
+      ['geotecnia-nivelamento', 'area'],
+      ['geotecnia-estaqueamento', 'metros_estaca'],
+      ['geotecnia-preenchimento', 'area'],
+    ]
+    for (const [code, campo] of casos) {
+      const out = RULE.calculateModel(ENGINE, modelo(code), {})
+      expect({ code, ok: out.ok }).toEqual({ code, ok: false })
+      const item = out.itens[0]
+      expect({ code, codigo: item.codigo, campo: item.campo }).toEqual({
+        code,
+        codigo: 'input_missing',
+        campo,
+      })
+    }
   })
 
-  it('conta 5 calculados e 3 nao informados (e o que a tela deve dizer)', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), SO_AREA_E_ALTURA)
-    expect(out.calculados).toBe(5)
-    expect(out.naoInformados).toBe(3)
-    expect(out.total).toBe(8)
-  })
-
-  it('as 5 do caso de referencia continuam corretas', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), SO_AREA_E_ALTURA)
-    const val = (label: string) => out.itens.find((i) => i.label === label)?.resultado?.valor
-    expect(val('Kits de nivelamento')).toBe('17')
-    expect(val('Furos')).toBe('667')
-    expect(val('Injecao')).toBe('100.00')
-    expect(val('Fechamentos de furo')).toBe('667')
-    expect(val('Limpeza')).toBe('1000.00')
-  })
-
-  it('o item nao informado diz QUAL campo preencher', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), SO_AREA_E_ALTURA)
-    const estaca = out.itens.find((i) => i.label === 'Kits de estaca')!
-    expect(estaca.faltando).toEqual(['num_estacas', 'prof_estaca'])
-    expect(estaca.status).toBe('nao_informado')
-  })
-
-  it('preenchendo os opcionais, os 8 calculam', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), {
-      area: '1000',
-      altura_cm: '10',
-      num_estacas: '12',
-      prof_estaca: '3',
-      area_batidas: '1000',
-      altura_batidas_cm: '10',
-    })
-    expect(out.calculados).toBe(8)
-    expect(out.naoInformados).toBe(0)
-    expect(out.falhas).toBe(0)
+  it('nenhuma composicao do bloco A tem campo opcional', () => {
+    for (const code of [
+      'geotecnia-nivelamento',
+      'geotecnia-estaqueamento',
+      'geotecnia-preenchimento',
+    ]) {
+      const m = modelo(code) as unknown as { fields: Array<{ required?: boolean }> }
+      const opcionais = m.fields.filter((f) => f.required !== true)
+      expect({ code, opcionais: opcionais.length }).toEqual({ code, opcionais: 0 })
+    }
   })
 })
 
-describe('as negativas de verdade NAO viram "nao_informado"', () => {
-  it('campo OBRIGATORIO ausente continua sendo input_missing', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), { area: '1000' })
-    expect(out.ok).toBe(false)
-    expect(out.falhas).toBeGreaterThan(0)
-    const injecao = out.itens.find((i) => i.label === 'Injecao')!
-    expect(injecao.ok).toBe(false)
-    expect(injecao.status).not.toBe('nao_informado')
-    expect(injecao.codigo).toBe('input_missing')
-    expect(injecao.campo).toBe('altura_cm')
-  })
-
-  it('sem obrigatorio, nenhum item e dado como calculado', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), { area: '1000' })
-    expect(out.itens.filter((i) => i.ok)).toHaveLength(0)
-  })
-
-  it('poliureia sem os dois primer opcionais calcula os 2 obrigatorios', () => {
+describe('poliureia — os dois primers continuam OPCIONAIS', () => {
+  it('sem os primer, os 2 obrigatorios calculam e os 4 ficam nao_informado', () => {
     const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
       area: '199',
       espessura_mm: '1.5',
@@ -139,6 +119,46 @@ describe('as negativas de verdade NAO viram "nao_informado"', () => {
     expect(out.falhas).toBe(0)
     expect(out.calculados).toBe(2)
     expect(out.naoInformados).toBe(4)
+  })
+
+  it('o item nao informado diz QUAL campo preencher', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
+      area: '199',
+      espessura_mm: '1.5',
+    })
+    const normal = out.itens.find((i) => i.label === 'Embalagens de primer normal')!
+    expect(normal.status).toBe('nao_informado')
+    expect(normal.faltando).toEqual(['area_primer_normal'])
+  })
+
+  it('preenchendo os dois, os 6 calculam', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
+      area: '1000',
+      espessura_mm: '2',
+      area_primer_normal: '1000',
+      area_primer_metalico: '1000',
+    })
+    expect(out.calculados).toBe(6)
+    expect(out.naoInformados).toBe(0)
+    expect(out.falhas).toBe(0)
+  })
+})
+
+describe('as negativas de verdade NAO viram "nao_informado"', () => {
+  it('campo OBRIGATORIO ausente continua sendo input_missing', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-nivelamento'), { area: '1000' })
+    expect(out.ok).toBe(false)
+    expect(out.falhas).toBeGreaterThan(0)
+    const item = out.itens[0]
+    expect(item.ok).toBe(false)
+    expect(item.status).not.toBe('nao_informado')
+    expect(item.codigo).toBe('input_missing')
+    expect(item.campo).toBe('altura_cm')
+  })
+
+  it('sem obrigatorio, nenhum item e dado como calculado', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-nivelamento'), { area: '1000' })
+    expect(out.itens.filter((i) => i.ok)).toHaveLength(0)
   })
 })
 

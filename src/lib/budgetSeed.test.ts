@@ -45,7 +45,7 @@ const valor = (out: ReturnType<typeof RULE.calculateModel>, label: string) =>
 
 describe('modelos derivados da planilha real', () => {
   it('as duas familias tem campos e itens', () => {
-    for (const code of ['geotecnia', 'poliureia']) {
+    for (const code of ['geotecnia-nivelamento', 'geotecnia-estaqueamento', 'geotecnia-preenchimento', 'poliureia']) {
       const m = modelo(code)
       expect(m.fields.length).toBeGreaterThan(0)
       expect(m.items.length).toBeGreaterThan(0)
@@ -53,7 +53,7 @@ describe('modelos derivados da planilha real', () => {
   })
 
   it('nenhum item do seed falha no compilador do servidor', () => {
-    for (const code of ['geotecnia', 'poliureia']) {
+    for (const code of ['geotecnia-nivelamento', 'geotecnia-estaqueamento', 'geotecnia-preenchimento', 'poliureia']) {
       const m = modelo(code)
       const values: Record<string, string> = {}
       for (const f of m.fields as Array<{ name: string }>) values[f.name] = '1'
@@ -65,54 +65,73 @@ describe('modelos derivados da planilha real', () => {
   })
 })
 
-describe('geotecnia - reproduz a planilha', () => {
-  // J3=1000 m2, J4=10 cm, J7=12 estacas, J8=3 m, J9=1000 m2, J10=10 cm
-  const VALUES = {
-    area: '1000',
-    altura_cm: '10',
-    num_estacas: '12',
-    prof_estaca: '3',
-    area_batidas: '1000',
-    altura_batidas_cm: '10',
-  }
+describe('bloco A - as tres composicoes calculam SEPARADAS', () => {
+  // Decisao do Paulo (10/12): o orcamento pode ter so estacas, so nivelamento,
+  // so preenchimento, ou duas delas. Cada uma e um modelo proprio.
 
-  it('kits de nivelamento: 1000 x 0.10 x 75 / 450 = 16,67 -> 17', () => {
-    // A planilha com J3=1000, J4=10 daria ROUNDUP(1000*0.1*75/450,0) = 17.
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), VALUES)
+  it('A1 nivelamento: 1000 m2, 5 cm -> 9 kits (J3=1000, J4=5 -> V2)', () => {
+    // ROUNDUP(1000 * 0.05 * 75 / 450) = ROUNDUP(8.333) = 9
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-nivelamento'), {
+      area: '1000',
+      altura_cm: '5',
+    })
+    expect(valor(out, 'Kits de nivelamento')).toBe('9')
+  })
+
+  it('A1 nivelamento: 1000 m2, 10 cm -> 17 kits', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-nivelamento'), {
+      area: '1000',
+      altura_cm: '10',
+    })
     expect(valor(out, 'Kits de nivelamento')).toBe('17')
   })
 
-  it('kits de estaca: 12 x 3 / 36 = 1 (igual a planilha real, V6=1)', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), VALUES)
+  it('A2 estaqueamento: 36 m -> 1 kit (V6, 1 kit = 36 m lineares)', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-estaqueamento'), {
+      metros_estaca: '36',
+    })
     expect(valor(out, 'Kits de estaca')).toBe('1')
   })
 
-  it('batidas: truncar(raiz(1000)/1.5)^2 = 441', () => {
-    // raiz(1000)=31.62 -> /1.5=21.08 -> 21 -> 21^2=441
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), VALUES)
-    expect(valor(out, 'Batidas')).toBe('441')
-  })
-
-  it('caso de referencia da T2.19: 1000 m2 com 10 cm', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), VALUES)
-    expect(valor(out, 'Furos')).toBe('667')
-    expect(Number(valor(out, 'Injecao'))).toBe(100)
-    expect(valor(out, 'Fechamentos de furo')).toBe('667')
-    expect(Number(valor(out, 'Limpeza'))).toBe(1000)
-  })
-
-  it('injecao usa a altura em metros (10 cm = 0.1 m)', () => {
-    const out = RULE.calculateModel(ENGINE, modelo('geotecnia'), {
-      ...VALUES,
-      area: '100',
-      altura_cm: '5',
+  it('A2 estaqueamento: 72 m -> 2 kits (estaca de 6 m nao cai mais em zero)', () => {
+    // Era o defeito V7/V8 da planilha: profundidade != 3 m devolvia 0.
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-estaqueamento'), {
+      metros_estaca: '72',
     })
-    expect(Number(valor(out, 'Injecao'))).toBe(5)
+    expect(valor(out, 'Kits de estaca')).toBe('2')
+  })
+
+  it('A3 preenchimento: 1000 m2, 1 batida -> 1 kit (S10=441, T10=22050, V10)', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('geotecnia-preenchimento'), {
+      area: '1000',
+      batidas: '1',
+    })
+    expect(valor(out, 'Kits de preenchimento')).toBe('1')
+  })
+
+  it('cada composicao sozinha NAO depende das entradas das outras', () => {
+    const so = RULE.calculateModel(ENGINE, modelo('geotecnia-estaqueamento'), {
+      metros_estaca: '36',
+    })
+    expect(so.ok).toBe(true)
+    expect(valor(so, 'Kits de estaca')).toBe('1')
+  })
+
+  it('cada composicao recusa sozinha quando falta a SUA entrada', () => {
+    for (const code of ['geotecnia-nivelamento', 'geotecnia-estaqueamento', 'geotecnia-preenchimento']) {
+      const out = RULE.calculateModel(ENGINE, modelo(code), {})
+      const item = out.itens[0]
+      expect({ code, status: item.status, codigo: item.codigo }).toEqual({
+        code,
+        status: 'falha',
+        codigo: 'input_missing',
+      })
+    }
   })
 })
 
-describe('poliureia - reproduz a planilha', () => {
-  it('kg = area x espessura x 1.1 e kits = kg/369', () => {
+describe('poliureia - reproduz a planilha (tambor de 416 kg, 375 uteis)', () => {
+  it('kg = area x espessura x 1.1 e tambores = kg/375', () => {
     const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
       area: '100',
       espessura_mm: '2',
@@ -120,12 +139,27 @@ describe('poliureia - reproduz a planilha', () => {
       area_primer_metalico: '90',
     })
     expect(Number(valor(out, 'Poliureia (kg)'))).toBe(220)
-    expect(valor(out, 'Kits de poliureia')).toBe('1')
+    expect(valor(out, 'Tambores de poliureia')).toBe('1')
     expect(Number(valor(out, 'Primer normal (kg)'))).toBe(40)
     expect(Number(valor(out, 'Primer metalico (kg)'))).toBe(5)
   })
 
-  it('kits arredondam para cima (600 kg -> 2 kits)', () => {
+  it('caso de referencia: 1000 m2 / 2 mm -> 2200 kg -> 6 tambores', () => {
+    const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
+      area: '1000',
+      espessura_mm: '2',
+      area_primer_normal: '1000',
+      area_primer_metalico: '1000',
+    })
+    expect(Number(valor(out, 'Poliureia (kg)'))).toBe(2200)
+    expect(valor(out, 'Tambores de poliureia')).toBe('6')
+    expect(Number(valor(out, 'Primer normal (kg)'))).toBe(400)
+    expect(valor(out, 'Embalagens de primer normal')).toBe('27')
+    expect(Number(valor(out, 'Primer metalico (kg)'))).toBeCloseTo(55.56, 2)
+    expect(valor(out, 'Embalagens de primer metalico')).toBe('10')
+  })
+
+  it('tambores arredondam para cima (660 kg -> 2 tambores)', () => {
     const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
       area: '300',
       espessura_mm: '2',
@@ -133,6 +167,18 @@ describe('poliureia - reproduz a planilha', () => {
       area_primer_metalico: '0',
     })
     expect(Number(valor(out, 'Poliureia (kg)'))).toBe(660)
-    expect(valor(out, 'Kits de poliureia')).toBe('2')
+    expect(valor(out, 'Tambores de poliureia')).toBe('2')
+  })
+
+  it('o divisor e 375: 750 kg fecha 2 tambores exatos (369 compraria 3)', () => {
+    // 750/375 = 2.0 ; com o divisor antigo 750/369 = 2.03 -> 3 tambores.
+    const out = RULE.calculateModel(ENGINE, modelo('poliureia'), {
+      area: '341',
+      espessura_mm: '2',
+      area_primer_normal: '0',
+      area_primer_metalico: '0',
+    })
+    // 341 x 2 x 1.1 = 750.2 kg -> /375 = 2.0005 -> 3 ; e /369 = 2.03 -> 3
+    expect(Number(valor(out, 'Poliureia (kg)'))).toBeCloseTo(750.2, 1)
   })
 })

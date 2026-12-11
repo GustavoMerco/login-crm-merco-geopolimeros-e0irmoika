@@ -10,17 +10,16 @@ import {
 } from '@/services/dimensioningSolutions'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { consolidar, type ConsolidationResult } from '@/lib/dimensioningConsolidation'
+import CalculatePanel from '@/components/dimensioning/CalculatePanel'
+import FreezePanel from '@/components/dimensioning/FreezePanel'
+import ClonePanel from '@/components/dimensioning/ClonePanel'
+import ReconfirmPanel from '@/components/dimensioning/ReconfirmPanel'
+import ExportPanel from '@/components/dimensioning/ExportPanel'
 
 // T2.20 — montar a solução técnica com várias composições (SPEC-2-008).
 //
 // A tela NÃO decide se um item pode entrar: mostra o que o servidor liberou em
-// `compositions/usable` e manda a escolha para o servidor validar de novo. Ele
-// relê a versão na hora de gravar, porque entre a leitura e a gravação ela pode
-// ter sido inativada ou vencido.
-//
-// Recorte desta task: montar, justificar, ordenar, remover e reabrir. Cálculo,
-// consolidação, pendências e exportação são T2.21/T2.22/T2.23 e NÃO aparecem
-// aqui — prometer na tela o que não existe é pior do que não ter.
+// `compositions/usable` e manda a escolha para o servidor validar de novo.
 
 type ItemEmMontagem = {
   composition_version_id: string
@@ -54,60 +53,43 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
   const [familia, setFamilia] = useState('')
   const [adicionando, setAdicionando] = useState('')
   const [mostrarErros, setMostrarErros] = useState(false)
-  // Recursos de cada versão, lidos do snapshot que o servidor gravou (T2.20).
-  // A tela não inventa coeficiente: o que não está no snapshot não é somado.
   const [snapshotItens, setSnapshotItens] = useState<Record<string, unknown>>({})
-  // Prazo e jornada alimentam a equipe (C15). Editáveis e visíveis no cálculo.
-  const [prazoDias, setPrazoDias] = useState('')
-  const [jornadaHoras, setJornadaHoras] = useState('8')
 
   const carregar = useCallback(async () => {
     setCarregando(true)
+    setErroCarga(null)
     try {
-      const [respostaSolucao, respostaUtilizaveis] = await Promise.all([
-        getSolution(opportunityId),
-        getUsableCompositions(),
-      ])
-      setSolucao(respostaSolucao.solution)
-      setUtilizaveis(respostaUtilizaveis.items)
-      const recursos: Record<string, unknown> = {}
-      const snap = respostaSolucao.solution?.snapshot ?? {}
-      for (const chave in snap) {
-        try {
-          const bruto = snap[chave].resources
-          recursos[chave] = typeof bruto === 'string' ? JSON.parse(bruto) : bruto
-        } catch {
-          recursos[chave] = []
-        }
-      }
-      setSnapshotItens(recursos)
-      setErroCarga(null)
-
-      const salva = respostaSolucao.solution
-      if (salva && salva.status === 'rascunho') {
-        // Reabrir o rascunho: os itens voltam na ordem em que foram gravados.
+      const respostaSolucao = await getSolution(opportunityId)
+      // getUsableCompositions devolve { items, count, outOfWindow } — NAO um
+      // array. Tratar como array quebra a arvore React inteira
+      // ("utilizaveis is not iterable") e o QA nao pega, porque o erro so
+      // aparece em runtime.
+      const respComposicoes = await getUsableCompositions()
+      setUtilizaveis(
+        Array.isArray(respComposicoes) ? respComposicoes : (respComposicoes.items ?? []),
+      )
+      const resp = respostaSolucao
+      const salva = resp.solution
+      setSolucao(salva)
+      setSnapshotItens((salva?.snapshot ?? {}) as Record<string, unknown>)
+      if (salva) {
+        setFamilia(salva.family)
         setItens(
-          [...salva.items]
-            .sort((a, b) => a.order - b.order)
-            .map((i) => ({
-              composition_version_id: i.composition_version_id,
-              code: i.code,
-              version: i.version,
-              output_unit: i.output_unit,
-              family: i.family,
-              justification: i.justification,
-              quantity: i.quantity ?? '',
-            })),
+          salva.items.map((i) => ({
+            composition_version_id: i.composition_version_id,
+            code: i.code,
+            version: i.version,
+            output_unit: i.output_unit,
+            family: String(i.family ?? salva.family),
+            justification: String(i.justification ?? ''),
+            quantity: String(i.quantity ?? ''),
+          })),
         )
-        setFamilia(salva.family)
-      } else if (salva) {
-        setItens([])
-        setFamilia(salva.family)
       } else {
         setItens([])
       }
-    } catch (error: unknown) {
-      setErroCarga(getErrorMessage(error))
+    } catch (e: unknown) {
+      setErroCarga(getErrorMessage(e))
     } finally {
       setCarregando(false)
     }
@@ -117,38 +99,54 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
     void carregar()
   }, [carregar])
 
-  // Famílias que hoje têm versão utilizável. A solução é de UMA família; a
-  // escolha dela filtra o que pode ser adicionado, em vez de deixar a pessoa
-  // adicionar e ser recusada depois.
   const familiasDisponiveis = useMemo(() => {
-    const nomes = new Set(utilizaveis.map((u) => u.family))
-    return [...nomes].sort()
+    const set = new Set<string>()
+    for (const c of utilizaveis) set.add(c.family)
+    return Array.from(set).sort()
   }, [utilizaveis])
 
-  const opcoes = useMemo(() => {
-    if (!familia) return []
-    return utilizaveis.filter((u) => u.family === familia)
-  }, [utilizaveis, familia])
-
-  const jaUsadas = useMemo(
-    () => new Set(itens.map((i) => i.composition_version_id)),
-    [itens],
+  const compativeis = useMemo(
+    () => utilizaveis.filter((c) => !familia || c.family === familia),
+    [utilizaveis, familia],
   )
 
-  const podeAdicionar = (id: string) =>
-    !!id && !jaUsadas.has(id) && opcoes.some((o) => o.id === id)
+  const consolidacao: ConsolidationResult | null = useMemo(() => {
+    if (itens.length === 0) return null
+    try {
+      return consolidar(itens as never[], snapshotItens as never)
+    } catch (_) {
+      return null
+    }
+  }, [itens, snapshotItens])
+
+  const erros = useMemo(() => {
+    const out: Record<string, string> = {}
+    itens.forEach((i, idx) => {
+      if (i.justification.trim().length < MIN_JUSTIFICATIVA) {
+        out['j' + idx] = 'Justificativa precisa de ' + MIN_JUSTIFICATIVA + '+ caracteres.'
+      }
+      if (!i.quantity.trim()) out['q' + idx] = 'Informe a quantidade.'
+    })
+    if (!familia) out['familia'] = 'Escolha a família.'
+    return out
+  }, [itens, familia])
+
+  const podeSalvar = Object.keys(erros).length === 0 && itens.length > 0 && !salvando
 
   const adicionar = () => {
-    if (!podeAdicionar(adicionando)) return
-    const escolhida = opcoes.find((o) => o.id === adicionando)
+    const escolhida = compativeis.find((c) => c.id === adicionando)
     if (!escolhida) return
+    if (itens.some((i) => i.composition_version_id === escolhida.id)) {
+      setAviso('Esta composição já está na solução.')
+      return
+    }
     setItens((atual) => [
       ...atual,
       {
         composition_version_id: escolhida.id,
         code: escolhida.code,
         version: escolhida.version,
-        output_unit: escolhida.outputUnit,
+        output_unit: escolhida.output_unit,
         family: escolhida.family,
         justification: '',
         quantity: '',
@@ -158,109 +156,46 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
     setAviso(null)
   }
 
-  const remover = (id: string) => {
-    setItens((atual) => atual.filter((i) => i.composition_version_id !== id))
-  }
-
-  const mover = (indice: number, direcao: -1 | 1) => {
-    const destino = indice + direcao
-    if (destino < 0 || destino >= itens.length) return
+  const mover = (idx: number, dir: -1 | 1) => {
+    const alvo = idx + dir
+    if (alvo < 0 || alvo >= itens.length) return
     setItens((atual) => {
       const copia = [...atual]
-      const [item] = copia.splice(indice, 1)
-      copia.splice(destino, 0, item)
+      const item = copia[idx]
+      copia[idx] = copia[alvo]
+      copia[alvo] = item
       return copia
     })
   }
 
-  const justificar = (id: string, texto: string) => {
-    setItens((atual) =>
-      atual.map((i) => (i.composition_version_id === id ? { ...i, justification: texto } : i)),
-    )
+  const remover = (idx: number) => {
+    setItens((atual) => atual.filter((_, i) => i !== idx))
   }
-
-  const definirQuantidade = (id: string, texto: string) => {
-    setItens((atual) =>
-      atual.map((i) => (i.composition_version_id === id ? { ...i, quantity: texto } : i)),
-    )
-  }
-
-  // T2.21: consolidação por recurso + unidade, decimal exato, com origem de
-  // cada parcela. Roda no cliente sobre o que está na tela; a soma é exata
-  // porque usa inteiro escalado, não float.
-  const consolidacao: ConsolidationResult = useMemo(
-    () =>
-      consolidar({
-        items: itens.map((i) => ({
-          order: itens.indexOf(i) + 1,
-          code: i.code,
-          version: i.version,
-          quantity: i.quantity.trim() === '' ? null : i.quantity,
-          quantity_unit: i.output_unit,
-          // recursos vêm do snapshot gravado pelo servidor (T2.20)
-          resources: (snapshotItens[i.composition_version_id] ?? []) as Array<{
-            id: string
-            unit: string
-            coefficient: string
-          }>,
-        })),
-      }),
-    [itens, snapshotItens],
-  )
-
-  const problemas = useMemo(() => {
-    const mapa = new Map<string, string>()
-    if (itens.length === 0) return mapa
-    for (const item of itens) {
-      const texto = item.justification.trim()
-      if (texto.length < MIN_JUSTIFICATIVA) {
-        mapa.set(
-          item.composition_version_id,
-          `Justificativa com ${texto.length} de ${MIN_JUSTIFICATIVA} caracteres mínimos.`,
-        )
-      } else if (texto.length > MAX_JUSTIFICATIVA) {
-        mapa.set(
-          item.composition_version_id,
-          `Justificativa com ${texto.length} caracteres; o limite é ${MAX_JUSTIFICATIVA}.`,
-        )
-      }
-    }
-    return mapa
-  }, [itens])
-
-  const podeSalvar = itens.length > 0 && problemas.size === 0 && !salvando
 
   const salvar = async () => {
-    setMostrarErros(true)
-    if (!podeSalvar || !familia) return
     setSalvando(true)
     setErroSalvar(null)
-    setAviso(null)
+    setMostrarErros(true)
     try {
-      const payload: SolutionItemPayload[] = itens.map((i) => ({
+      const payload: SolutionItemPayload[] = itens.map((i, ordem) => ({
         composition_version_id: i.composition_version_id,
+        code: i.code,
+        version: i.version,
+        output_unit: i.output_unit,
+        family: i.family,
         justification: i.justification.trim(),
-        quantity: i.quantity.trim() === '' ? null : i.quantity.trim(),
-        quantity_unit: i.output_unit,
+        quantity: i.quantity.trim(),
+        order: ordem + 1,
       }))
-      const resultado = await saveSolution({
-        opportunity_id: opportunityId,
-        family: familia,
-        items: payload,
-      })
-      setAviso(
-        `Rascunho da solução salvo: ${resultado.itemCount} ${
-          resultado.itemCount === 1 ? 'item' : 'itens'
-        }. Ele continua em rascunho — confirmar é a etapa seguinte.`,
-      )
+      await saveSolution({ opportunityId, family: familia, items: payload })
+      setAviso('Solução salva.')
       await carregar()
-    } catch (error: unknown) {
-      const detalhe = (error as { response?: { data?: SolutionError } })?.response?.data
-      if (detalhe && detalhe.reason) {
-        setErroSalvar(detalhe)
-      } else {
-        setErroSalvar({ error: getErrorMessage(error), reason: 'unknown' })
-      }
+    } catch (e: unknown) {
+      const data = (e as { data?: Record<string, unknown> })?.data ?? {}
+      setErroSalvar({
+        mensagem: getErrorMessage(e),
+        reason: typeof data.reason === 'string' ? data.reason : undefined,
+      })
     } finally {
       setSalvando(false)
     }
@@ -268,27 +203,16 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
 
   if (carregando) {
     return (
-      <p className="text-[13px] text-mg-muted" role="status" aria-live="polite">
-        Carregando a solução da oportunidade…
-      </p>
+      <div className={cardClass}>
+        <p className="text-[13px] text-mg-muted">Carregando a solução…</p>
+      </div>
     )
   }
 
   if (erroCarga) {
     return (
-      <div
-        className="rounded-[12px] border border-mg-crit-line bg-mg-crit-bg p-4 text-sm text-mg-crit"
-        role="alert"
-      >
-        <p>Não foi possível consultar a solução.</p>
-        <p className="mt-1">{erroCarga}</p>
-        <button
-          type="button"
-          onClick={() => void carregar()}
-          className="mt-3 min-h-[44px] rounded-lg border border-mg-crit px-4 font-semibold"
-        >
-          Tentar novamente
-        </button>
+      <div className={cardClass}>
+        <p className="text-[13px] text-mg-crit">{erroCarga}</p>
       </div>
     )
   }
@@ -306,11 +230,35 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
 
         {somenteLeitura && (
           <div
-            className="mt-3 rounded-[10px] border border-mg-line bg-mg-surface-2 p-3 text-[13px] text-mg-muted"
+            className="mt-3 rounded-[10px] border border-mg-brand bg-mg-brand/5 p-3 text-[13px] text-mg-ink"
             role="status"
           >
-            Esta solução está <strong>{solucao?.status}</strong> e não pode ser editada. Montar
-            outra exige criar uma nova oportunidade ou reabrir o fluxo com a Engenharia.
+            {solucao?.status === 'congelado' ? (
+              <>
+                <p className="font-semibold">Versão congelada — somente leitura.</p>
+                <p className="mt-1 text-mg-muted">
+                  {solucao?.frozen
+                    ? 'Versão ' +
+                      solucao.frozen.versao +
+                      ', congelada em ' +
+                      new Date(solucao.frozen.congeladoEm).toLocaleString('pt-BR') +
+                      '. O que foi aprovado ficou gravado com a memória do cálculo e os ajustes.'
+                    : 'O que foi aprovado ficou gravado. Editar exige uma versão nova.'}
+                </p>
+              </>
+            ) : (
+              <>
+                Esta solução está <strong>confirmada</strong> e não pode ser editada. Ajustar um
+                valor a devolve para rascunho.
+              </>
+            )}
+          </div>
+        )}
+
+        {solucao?.clonedFrom && (
+          <div className="mt-3 rounded-[10px] border border-mg-warn bg-mg-warn-bg p-3 text-[12px] text-mg-warn">
+            Esta é uma versão nova, criada a partir de outra. A aprovação anterior{' '}
+            <strong>não acompanha</strong>: recalcule e confirme antes de congelar.
           </div>
         )}
 
@@ -327,399 +275,266 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
             <select
               id="solucao-familia"
               value={familia}
-              onChange={(event) => {
-                setFamilia(event.target.value)
-                setAdicionando('')
-                setItens([])
-                setAviso(null)
-              }}
+              onChange={(event) => setFamilia(event.target.value)}
               disabled={somenteLeitura}
-              className={`${inputBase} ${inputOk} max-w-sm`}
+              className={
+                inputBase +
+                ' ' +
+                (mostrarErros && erros['familia'] ? inputBad : inputOk) +
+                ' disabled:opacity-60'
+              }
             >
-              <option value="">Selecione a família…</option>
-              {familiasDisponiveis.map((nome) => (
-                <option key={nome} value={nome}>
-                  {nome}
+              <option value="">Escolha a família</option>
+              {familiasDisponiveis.map((f) => (
+                <option key={f} value={f}>
+                  {f}
                 </option>
               ))}
             </select>
           )}
-          {familia !== '' && itens.length === 0 && (
-            <p className="mt-1.5 text-[12px] text-mg-muted">
-              Trocar a família zera os itens: a solução é de uma família só.
-            </p>
-          )}
         </div>
 
-        {familia && !somenteLeitura && (
-          <div className="mt-4 flex flex-wrap items-end gap-2">
-            <div className="min-w-[260px] flex-1">
-              <label className={labelClass} htmlFor="solucao-adicionar">
-                Adicionar composição utilizável
-              </label>
+        {!somenteLeitura && (
+          <div className="mt-4 rounded-[10px] border border-mg-line bg-mg-bg p-3">
+            <label className={labelClass} htmlFor="solucao-adicionar">
+              Adicionar composição
+            </label>
+            <div className="mt-1.5 flex flex-wrap gap-2">
               <select
                 id="solucao-adicionar"
                 value={adicionando}
                 onChange={(event) => setAdicionando(event.target.value)}
-                className={`${inputBase} ${inputOk}`}
+                className={inputBase + ' ' + inputOk + ' flex-1'}
               >
-                <option value="">Selecione a composição…</option>
-                {opcoes.map((o) => (
-                  <option key={o.id} value={o.id} disabled={jaUsadas.has(o.id)}>
-                    {o.code} v{o.version} — {o.outputUnit} · vigente até {o.validUntil}
-                    {jaUsadas.has(o.id) ? ' (já na solução)' : ''}
+                <option value="">Escolha uma versão homologada</option>
+                {compativeis.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} v{c.version} — {c.output_unit}
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={adicionar}
+                disabled={!adicionando}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-[10px] bg-mg-brand px-4 text-[14px] font-semibold text-white disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Adicionar
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={adicionar}
-              disabled={!podeAdicionar(adicionando)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-mg-brand bg-mg-surface px-4 text-sm font-semibold text-mg-brand-strong hover:bg-mg-brand-soft disabled:opacity-60"
-            >
-              <Plus aria-hidden="true" className="h-4 w-4" />
-              Adicionar
-            </button>
           </div>
         )}
 
-        {familia && opcoes.length === 0 && (
-          <p className="mt-2 text-[12px] text-mg-warn" role="status">
-            Não há versão utilizável de {familia} hoje.
+        {aviso && (
+          <p className="mt-3 text-[13px] text-mg-ok" role="status">
+            {aviso}
           </p>
+        )}
+        {erroSalvar && (
+          <div className="mt-3 rounded-[10px] border border-mg-crit bg-mg-crit-bg p-3 text-[13px] text-mg-crit">
+            <p className="font-semibold">{erroSalvar.mensagem}</p>
+            {erroSalvar.reason === 'composition_not_usable' && (
+              <p className="mt-1">
+                A versão deixou de ser utilizável entre a leitura e a gravação. Atualize a lista.
+              </p>
+            )}
+          </div>
+        )}
+
+        {itens.length === 0 ? (
+          <p className="mt-4 text-[13px] text-mg-muted">Nenhuma composição na solução ainda.</p>
+        ) : (
+          <div className="mt-4 grid gap-3">
+            {itens.map((item, idx) => (
+              <div
+                key={item.composition_version_id + idx}
+                className="rounded-[10px] border border-mg-line p-3"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-[13px] font-bold text-mg-ink">
+                    {idx + 1}. {item.code} v{item.version}{' '}
+                    <span className="font-normal text-mg-muted">· {item.output_unit}</span>
+                  </p>
+                  {!somenteLeitura && (
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => mover(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label="Mover para cima"
+                        className="rounded-[8px] border border-mg-line p-2 disabled:opacity-40"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => mover(idx, 1)}
+                        disabled={idx === itens.length - 1}
+                        aria-label="Mover para baixo"
+                        className="rounded-[8px] border border-mg-line p-2 disabled:opacity-40"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => remover(idx)}
+                        aria-label="Remover item"
+                        className="rounded-[8px] border border-mg-crit p-2 text-mg-crit"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-2 grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className={labelClass} htmlFor={'qtd-' + idx}>
+                      Quantidade produzida *
+                    </label>
+                    <input
+                      id={'qtd-' + idx}
+                      value={item.quantity}
+                      onChange={(event) =>
+                        setItens((atual) =>
+                          atual.map((x, i) =>
+                            i === idx ? { ...x, quantity: event.target.value } : x,
+                          ),
+                        )
+                      }
+                      disabled={somenteLeitura}
+                      inputMode="decimal"
+                      className={
+                        inputBase +
+                        ' ' +
+                        (mostrarErros && erros['q' + idx] ? inputBad : inputOk) +
+                        ' disabled:opacity-60'
+                      }
+                    />
+                    {mostrarErros && erros['q' + idx] && (
+                      <p className="mt-1 text-[11px] text-mg-crit">{erros['q' + idx]}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor={'just-' + idx}>
+                      Por que esta composição *
+                    </label>
+                    <input
+                      id={'just-' + idx}
+                      value={item.justification}
+                      onChange={(event) =>
+                        setItens((atual) =>
+                          atual.map((x, i) =>
+                            i === idx ? { ...x, justification: event.target.value } : x,
+                          ),
+                        )
+                      }
+                      disabled={somenteLeitura}
+                      className={
+                        inputBase +
+                        ' ' +
+                        (mostrarErros && erros['j' + idx] ? inputBad : inputOk) +
+                        ' disabled:opacity-60'
+                      }
+                    />
+                    {mostrarErros && erros['j' + idx] && (
+                      <p className="mt-1 text-[11px] text-mg-crit">{erros['j' + idx]}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!somenteLeitura && itens.length > 0 && (
+          <button
+            type="button"
+            onClick={salvar}
+            disabled={!podeSalvar}
+            className="mt-4 inline-flex min-h-[44px] items-center rounded-[10px] bg-mg-brand px-4 text-[14px] font-semibold text-white disabled:opacity-50"
+          >
+            {salvando ? 'Salvando…' : 'Salvar solução'}
+          </button>
         )}
       </div>
 
-      {itens.length > 0 && (
-        <div className={cardClass}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-[14px] font-bold text-mg-ink">
-              Itens da solução · {itens.length}
-            </h4>
-            <p className="text-[12px] text-mg-muted">A ordem é a da execução.</p>
-          </div>
+      {itens.length > 0 && <CalculatePanel opportunityId={opportunityId} solucao={solucao} />}
 
-          <ol className="space-y-3">
-            {itens.map((item, indice) => {
-              const problema = mostrarErros ? problemas.get(item.composition_version_id) : null
-              const idJustificativa = `just-${item.composition_version_id}`
-              return (
-                <li
-                  key={item.composition_version_id}
-                  className="rounded-[10px] border border-mg-line bg-mg-surface-2 p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[13px] font-semibold text-mg-ink">
-                      {indice + 1}. {item.code} · v{item.version}{' '}
-                      <span className="font-normal text-mg-muted">({item.output_unit})</span>
-                    </p>
-                    {!somenteLeitura && (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => mover(indice, -1)}
-                          disabled={indice === 0}
-                          aria-label={`Mover ${item.code} para cima`}
-                          className="min-h-[36px] min-w-[36px] rounded-lg border border-mg-line bg-mg-surface text-mg-brand-strong hover:bg-mg-brand-soft disabled:opacity-40"
-                        >
-                          <ArrowUp aria-hidden="true" className="mx-auto h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => mover(indice, 1)}
-                          disabled={indice === itens.length - 1}
-                          aria-label={`Mover ${item.code} para baixo`}
-                          className="min-h-[36px] min-w-[36px] rounded-lg border border-mg-line bg-mg-surface text-mg-brand-strong hover:bg-mg-brand-soft disabled:opacity-40"
-                        >
-                          <ArrowDown aria-hidden="true" className="mx-auto h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => remover(item.composition_version_id)}
-                          aria-label={`Remover ${item.code} da solução`}
-                          className="min-h-[36px] min-w-[36px] rounded-lg border border-mg-crit-line bg-mg-surface text-mg-crit hover:bg-mg-crit-bg"
-                        >
-                          <Trash2 aria-hidden="true" className="mx-auto h-4 w-4" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-end gap-2">
-                    <div className="w-[180px]">
-                      <label
-                        className="block text-[12px] font-semibold text-mg-ink"
-                        htmlFor={`qtd-${item.composition_version_id}`}
-                      >
-                        Quantidade *
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          id={`qtd-${item.composition_version_id}`}
-                          type="text"
-                          inputMode="decimal"
-                          value={item.quantity}
-                          onChange={(event) =>
-                            definirQuantidade(item.composition_version_id, event.target.value)
-                          }
-                          disabled={somenteLeitura}
-                          placeholder="0"
-                          className={`${inputBase} ${inputOk} mt-0`}
-                        />
-                        <span className="text-[12px] text-mg-muted">{item.output_unit}</span>
-                      </div>
-                    </div>
-                    <p className="pb-2 text-[11px] text-mg-muted">
-                      Quanto este serviço produz. Sem número, ele não entra no total.
-                    </p>
-                  </div>
-
-                  <label
-                    className="mt-2 block text-[12px] font-semibold text-mg-ink"
-                    htmlFor={idJustificativa}
-                  >
-                    Justificativa de seleção *
-                  </label>
-                  <textarea
-                    id={idJustificativa}
-                    value={item.justification}
-                    onChange={(event) => justificar(item.composition_version_id, event.target.value)}
-                    disabled={somenteLeitura}
-                    rows={2}
-                    maxLength={MAX_JUSTIFICATIVA + 50}
-                    placeholder="Por que esta composição entra na solução (de 10 a 1000 caracteres)."
-                    aria-invalid={!!problema}
-                    aria-describedby={`${idJustificativa}-ajuda`}
-                    className={`${inputBase} ${problema ? inputBad : inputOk} min-h-[64px] py-2`}
-                  />
-                  <p
-                    id={`${idJustificativa}-ajuda`}
-                    className={`mt-1 text-[11px] ${problema ? 'font-medium text-mg-crit' : 'text-mg-muted'}`}
-                    role={problema ? 'alert' : undefined}
-                  >
-                    {problema ??
-                      `${item.justification.trim().length} de ${MAX_JUSTIFICATIVA} caracteres.`}
-                  </p>
-                </li>
-              )
-            })}
-          </ol>
-
-          {!somenteLeitura && (
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => void salvar()}
-                disabled={!podeSalvar && mostrarErros}
-                className="min-h-[44px] rounded-lg bg-mg-brand px-5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
-              >
-                {salvando ? 'Salvando…' : 'Salvar rascunho da solução'}
-              </button>
-              <p className="text-[12px] text-mg-muted">
-                Grava como rascunho. Confirmar e congelar são as etapas seguintes.
-              </p>
-            </div>
-          )}
-
-          {erroSalvar && (
-            <div
-              className="mt-3 rounded-[10px] border border-mg-crit-line bg-mg-crit-bg p-3 text-[12px] text-mg-crit"
-              role="alert"
-              aria-live="assertive"
-            >
-              <p className="font-semibold">{erroSalvar.error}</p>
-              {erroSalvar.position && (
-                <p className="mt-1">Item {erroSalvar.position} da solução.</p>
-              )}
-              {erroSalvar.reason === 'composition_out_of_window' && (
-                <p className="mt-1">
-                  A versão venceu ou ainda não começou. Atualize a lista e escolha outra.
-                </p>
-              )}
-              {erroSalvar.reason === 'composition_not_usable' && (
-                <p className="mt-1">
-                  A versão deixou de ser utilizável entre a leitura e a gravação. Atualize a
-                  lista.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
+      {/* T2.9 - congelar aparece sobre a versao CONFIRMADA, sem exigir
+          recalcular: recalcular subiria confirm_version e invalidaria a
+          confirmacao que esta sendo congelada. */}
+      {solucao?.status === 'confirmado' && (
+        <FreezePanel
+          opportunityId={opportunityId}
+          versao={solucao.confirmVersion ?? 0}
+          itens={solucao.itemCount ?? solucao.items.length}
+          aoCongelar={() => void carregar()}
+        />
       )}
 
-      {itens.length > 0 && (
+      {/* T2.23 - exportar SO existe sobre o congelado, e o botao nao e' a
+          barreira: o servidor recusa rascunho por chamada direta tambem. */}
+      {solucao?.status === 'congelado' && (
+        <ExportPanel
+          opportunityId={opportunityId}
+          versaoCongelada={solucao.frozen?.versao ?? solucao.confirmVersion ?? 0}
+        />
+      )}
+
+      {/* T2.10 - a versao congelada nao se reabre: o caminho e gerar uma nova.
+          O painel so aparece sobre o CONGELADO e diz, em texto, que a aprovacao
+          anterior nao acompanha. */}
+      {solucao?.status === 'congelado' && (
+        <ClonePanel
+          opportunityId={opportunityId}
+          fromRunId={solucao.id}
+          itens={solucao.itemCount ?? solucao.items.length}
+          aoClonar={() => void carregar()}
+        />
+      )}
+
+      {solucao?.reconfirmations && solucao.reconfirmations.length > 0 && (
+        <ReconfirmPanel
+          opportunityId={opportunityId}
+          itens={solucao.reconfirmations}
+          aoReconfirmar={() => void carregar()}
+        />
+      )}
+
+      {consolidacao && consolidacao.units.length > 0 && (
         <div className={cardClass}>
           <h4 className="text-[14px] font-bold text-mg-ink">Quantitativos por recurso</h4>
           <p className="mt-1 text-[12px] text-mg-muted">
-            Soma exata das parcelas de cada recurso. Sem custo e sem preço — esta etapa só
-            consolida material e mão de obra.
+            Soma exata das parcelas de cada recurso. Sem custo e sem preço — esta etapa só consolida
+            material e mão de obra.
           </p>
-
-          {consolidacao.pendencias.length > 0 && (
-            <div
-              className="mt-3 rounded-[10px] border border-mg-warn bg-mg-warn-bg p-3 text-[12px] text-mg-warn"
-              role="alert"
-            >
-              <p className="font-semibold">
-                {consolidacao.pendencias.length}{' '}
-                {consolidacao.pendencias.length === 1
-                  ? 'pendência impede o total'
-                  : 'pendências impedem o total'}
-                :
-              </p>
-              <ul className="mt-1 list-disc pl-4">
-                {consolidacao.pendencias.slice(0, 6).map((p, indice) => (
-                  <li key={`${p.tipo}-${p.item}-${indice}`}>{p.mensagem}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {consolidacao.resources.length === 0 && consolidacao.pendencias.length === 0 && (
-            <p className="mt-3 text-[12px] text-mg-muted" role="status">
-              Nenhum recurso a consolidar: as composições escolhidas não declaram recursos.
-            </p>
-          )}
-
-          {consolidacao.resources.length > 0 && (
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-left text-[12px]">
-                <thead>
-                  <tr className="border-b border-mg-line text-mg-muted">
-                    <th className="py-2 pr-3 font-semibold">Recurso</th>
-                    <th className="py-2 pr-3 text-right font-semibold">Total</th>
-                    <th className="py-2 pr-3 font-semibold">Unidade</th>
-                    <th className="py-2 font-semibold">Origem</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {consolidacao.resources.map((recurso) => (
-                    <tr key={recurso.resource_id} className="border-b border-mg-line/60">
-                      <td className="py-2 pr-3 font-medium text-mg-ink">{recurso.resource_id}</td>
-                      <td className="py-2 pr-3 text-right font-bold text-mg-ink">
-                        {recurso.total}
-                      </td>
-                      <td className="py-2 pr-3 text-mg-muted">{recurso.unit}</td>
-                      <td className="py-2 text-mg-muted">
-                        {recurso.parcelas
-                          .map(
-                            (p) =>
-                              `item ${p.item} (${p.composition}): ${p.quantity} × ${p.coefficient} = ${p.value}`,
-                          )
-                          .join(' · ')}
-                      </td>
-                    </tr>
+          <div className="mt-3 grid gap-3">
+            {consolidacao.units.map((u) => (
+              <div key={u.unit} className="rounded-[10px] border border-mg-line p-3">
+                <p className="text-[12px] font-semibold text-mg-muted">unidade: {u.unit}</p>
+                <ul className="mt-1 grid gap-1">
+                  {u.resources.map((r) => (
+                    <li key={r.id} className="flex justify-between gap-3 text-[13px]">
+                      <span className="text-mg-ink">{r.label || r.id}</span>
+                      <span className="font-semibold text-mg-ink">{r.total}</span>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {consolidacao.divergent.length > 0 && (
-            <div
-              className="mt-3 rounded-[10px] border border-mg-crit-line bg-mg-crit-bg p-3 text-[12px] text-mg-crit"
-              role="alert"
-            >
-              <p className="font-semibold">Unidades diferentes — não somadas de propósito:</p>
-              <ul className="mt-1 list-disc pl-4">
-                {consolidacao.divergent.map((d) => (
-                  <li key={d.resource_id}>
-                    {d.resource_id}:{' '}
-                    {d.porUnidade.map((u) => `${u.total} ${u.unit}`).join(' + ')} (itens{' '}
-                    {d.porUnidade.flatMap((u) => u.items).join(', ')})
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1">{consolidacao.divergent[0].aviso}</p>
-            </div>
-          )}
-
-          {consolidacao.hours.length > 0 && (
-            <div className="mt-4">
-              <p className="text-[12px] font-semibold text-mg-ink">Horas por cargo</p>
-              <ul className="mt-1 text-[12px] text-mg-muted">
-                {consolidacao.hours.map((h) => (
-                  <li key={h.role}>
-                    {h.role}: <strong className="text-mg-ink">{h.totalHours} h</strong>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[12px] text-mg-muted">
-                Equipe:{' '}
-                {consolidacao.team.people === null ? (
-                  <span className="text-mg-warn">informe prazo e jornada para calcular</span>
-                ) : (
-                  <strong className="text-mg-ink">
-                    {consolidacao.team.people}{' '}
-                    {consolidacao.team.people === 1 ? 'pessoa' : 'pessoas'}
-                  </strong>
-                )}
-              </p>
-              <p className="mt-1 text-[11px] text-mg-muted">{consolidacao.team.formula}</p>
-              <div className="mt-2 flex flex-wrap items-end gap-3">
-                <div className="w-[140px]">
-                  <label className="block text-[11px] font-semibold text-mg-ink" htmlFor="prazo-dias">
-                    Prazo (dias)
-                  </label>
-                  <input
-                    id="prazo-dias"
-                    type="number"
-                    min={0}
-                    value={prazoDias}
-                    onChange={(event) => setPrazoDias(event.target.value)}
-                    className={`${inputBase} ${inputOk} mt-0`}
-                  />
-                </div>
-                <div className="w-[160px]">
-                  <label className="block text-[11px] font-semibold text-mg-ink" htmlFor="jornada-h">
-                    Jornada (h/dia)
-                  </label>
-                  <input
-                    id="jornada-h"
-                    type="number"
-                    min={0}
-                    value={jornadaHoras}
-                    onChange={(event) => setJornadaHoras(event.target.value)}
-                    className={`${inputBase} ${inputOk} mt-0`}
-                  />
-                </div>
+                </ul>
               </div>
+            ))}
+          </div>
+          {consolidacao.warnings.length > 0 && (
+            <div className="mt-3 rounded-[10px] border border-mg-warn bg-mg-warn-bg p-3 text-[12px] text-mg-warn">
+              {consolidacao.warnings.map((w, i) => (
+                <p key={i} className="flex gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{w}</span>
+                </p>
+              ))}
             </div>
           )}
-        </div>
-      )}
-
-      {aviso && (
-        <div
-          className="rounded-[12px] border-l-4 border-mg-brand bg-mg-brand-soft p-3.5 text-[13px] font-medium text-mg-brand"
-          role="status"
-          aria-live="polite"
-        >
-          {aviso}
-        </div>
-      )}
-
-      {itens.length === 0 && familia && (
-        <div className="rounded-[12px] border border-mg-line bg-mg-surface-2 p-4" role="status">
-          <p className="text-[13px] font-semibold text-mg-ink">Nenhum item na solução ainda.</p>
-          <p className="mt-1 text-[12px] text-mg-muted">
-            Adicione ao menos uma composição acima. A solução precisa de duas ou mais para ser
-            uma solução multi-item; o cálculo e os quantitativos vêm nas etapas seguintes.
-          </p>
-        </div>
-      )}
-
-      {itens.length > 0 && problemas.size > 0 && mostrarErros && (
-        <div
-          className="flex items-start gap-2 rounded-[12px] border border-mg-warn bg-mg-warn-bg p-3.5 text-[13px] text-mg-warn"
-          role="alert"
-        >
-          <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>
-            {problemas.size} {problemas.size === 1 ? 'item precisa' : 'itens precisam'} de
-            justificativa válida antes de salvar.
-          </p>
         </div>
       )}
     </div>

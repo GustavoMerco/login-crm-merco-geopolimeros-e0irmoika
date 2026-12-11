@@ -33,7 +33,7 @@ function ThemeSwitch() {
           role="radio"
           aria-checked={preference === option.value}
           onClick={() => setPreference(option.value)}
-          className={`min-h-[32px] rounded-md px-2.5 text-[12px] font-semibold transition-colors duration-150 ${
+          className={`min-h-[44px] rounded-md px-2.5 text-[12px] font-semibold transition-colors duration-150 ${
             preference === option.value
               ? 'bg-mg-surface text-mg-ink shadow-sm'
               : 'text-mg-muted hover:text-mg-ink'
@@ -120,7 +120,7 @@ export default function AppLayout() {
       </p>
       <button
         type="button"
-        className="mt-3 min-h-[40px] w-full rounded-lg border border-white/15 px-3 text-left text-sm text-mg-sidebar-ink transition-colors hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-mg-accent"
+        className="mt-3 min-h-[44px] w-full rounded-lg border border-white/15 px-3 text-left text-sm text-mg-sidebar-ink transition-colors hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-mg-accent"
         onClick={() => void signOut()}
       >
         Encerrar sessão

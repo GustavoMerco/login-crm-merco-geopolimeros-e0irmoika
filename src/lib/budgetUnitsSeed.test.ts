@@ -60,21 +60,29 @@ describe('migration 0056 — unidades homologadas', () => {
   })
 })
 
-describe('migration 0056 — conteudo dos modelos', () => {
-  it('poliureia tem os 6 itens, incluindo os 2 kits de primer', () => {
+describe('conteudo dos modelos (revisado na T2.28, 10/12/2026)', () => {
+  it('poliureia tem os 6 itens, incluindo os 2 de embalagem de primer', () => {
     const poli = (SEEDS.MODELOS as Array<{ code: string; items: any[] }>).find(
       (m) => m.code === 'poliureia',
     )!
     const labels = poli.items.map((i) => i.label)
-    expect(labels).toContain('Kits de primer normal')
-    expect(labels).toContain('Kits de primer metalico')
+    expect(labels).toContain('Embalagens de primer normal')
+    expect(labels).toContain('Embalagens de primer metalico')
     expect(labels).toHaveLength(6)
   })
 
-  it('geotecnia mantem os 8 itens', () => {
-    const geo = (SEEDS.MODELOS as Array<{ code: string; items: any[] }>).find(
-      (m) => m.code === 'geotecnia',
-    )!
-    expect(geo.items).toHaveLength(8)
+  it('geotecnia sao TRES modelos, um item cada', () => {
+    // Antes era um modelo de 8 itens; a decisao do Paulo na T2.28 e que cada
+    // composicao (nivelamento, estaqueamento, preenchimento) calcule sozinha,
+    // porque a proposta pode ter so uma delas.
+    const geo = (SEEDS.MODELOS as Array<{ code: string; items: any[] }>).filter((m) =>
+      m.code.startsWith('geotecnia-'),
+    )
+    expect(geo.map((m) => m.code).sort()).toEqual([
+      'geotecnia-estaqueamento',
+      'geotecnia-nivelamento',
+      'geotecnia-preenchimento',
+    ])
+    for (const m of geo) expect({ code: m.code, itens: m.items.length }).toEqual({ code: m.code, itens: 1 })
   })
 })

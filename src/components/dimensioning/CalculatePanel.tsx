@@ -3,6 +3,8 @@ import { AlertTriangle, Calculator, ChevronDown, ChevronRight } from 'lucide-rea
 import { calcularSolucao, type CalculoItem, type CalculoResposta } from '@/services/dimensioningCalculate'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import ConfirmPanel from '@/components/dimensioning/ConfirmPanel'
+import AdjustPanel from '@/components/dimensioning/AdjustPanel'
+import FreezePanel from '@/components/dimensioning/FreezePanel'
 import type { Solution } from '@/services/dimensioningSolutions'
 
 // T2.6 — calcular a solução e mostrar a origem de cada valor (SPEC-2-003).
@@ -36,6 +38,7 @@ export default function CalculatePanel({ opportunityId, solucao, versaoDaSolucao
   // T2.7: a confirmacao acontece; o aviso tem de SOBREVIVER a ela. Deixar o
   // painel-filho mostrar "confirmado" e depois desmonta-lo apagava a unica
   // prova de que a acao deu certo - o usuario via a tela voltar ao inicio.
+  const [congelado, setCongelado] = useState(false)
   const [confirmado, setConfirmado] = useState(false)
 
   // As entradas que a fórmula de cada item pede. Vêm do snapshot da solução:
@@ -199,10 +202,12 @@ export default function CalculatePanel({ opportunityId, solucao, versaoDaSolucao
 
       {resposta && (
         <div className="mt-4 space-y-3">
-          {resposta.resultados.map((item) => (
+          {resposta.resultados.map((item, indice) => (
             <ResultadoItem
               key={item.compositionVersionId}
               item={item}
+              itemIndex={indice}
+              opportunityId={opportunityId}
               aberto={abertos[item.compositionVersionId] === true}
               alternar={() =>
                 setAbertos((atual) => ({
@@ -235,6 +240,28 @@ export default function CalculatePanel({ opportunityId, solucao, versaoDaSolucao
             </div>
           )}
 
+          {/* T2.9 - congelar so aparece sobre versao CONFIRMADA. E a ultima
+              acao da solucao, entao vem depois de confirmar, nunca antes. */}
+          {confirmado && solucao.status !== 'congelado' && resposta.version !== undefined && (
+            <FreezePanel
+              opportunityId={opportunityId}
+              versao={resposta.version}
+              itens={resposta.itensCalculados.length}
+              ajustes={0}
+              aoCongelar={() => setCongelado(true)}
+            />
+          )}
+
+          {congelado && (
+            <div className="mt-4 rounded-[12px] border border-mg-ok bg-mg-ok-bg p-4 text-[13px] text-mg-ok" role="status">
+              <p className="font-semibold">Versao congelada.</p>
+              <p className="mt-1">
+                Esta solucao e agora somente leitura: o que foi aprovado ficou
+                gravado com a memoria do calculo e os ajustes.
+              </p>
+            </div>
+          )}
+
           {!confirmado && resposta.version !== undefined && resposta.version > 0 && (
             <ConfirmPanel
               opportunityId={opportunityId}
@@ -258,10 +285,14 @@ function rotuloValor(v: { valor: string; unidade: string }): string {
 
 function ResultadoItem({
   item,
+  itemIndex,
+  opportunityId,
   aberto,
   alternar,
 }: {
   item: CalculoItem
+  itemIndex: number
+  opportunityId: string
   aberto: boolean
   alternar: () => void
 }) {

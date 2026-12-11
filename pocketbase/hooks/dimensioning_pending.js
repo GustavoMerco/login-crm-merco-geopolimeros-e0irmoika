@@ -110,6 +110,44 @@ routerAdd(
     }
 
     // ---------------------------------------------------------------------------
+    // valuesFromCalculation: de ONDE saem os parametros informados.
+    //
+    // O valor que vale e o que o CALCULO recebeu. Se o motor gravou `area = 1000`,
+    // "falta informar area" deixou de ser verdade naquele instante - nao importa o
+    // que a tela ainda mostra num campo.
+    //
+    // Antes esta informacao vinha de `run.input_values`, campo que nada no projeto
+    // grava (e que nem existe na colecao). O mapa chegava vazio, todo parametro
+    // obrigatorio aparecia ausente e `canConfirm` ficava false PARA SEMPRE - o que
+    // tornaria o congelamento (T2.9) impossivel. Achado em 07/12/2026.
+    //
+    // memoria = confirm_memory gravado pelo calculo (T2.7):
+    //   { resultados: [ { compositionVersionId, entradas: [ { name, informado } ] } ] }
+    //
+    // `informado === null` fica FORA do mapa de proposito: ausencia nao vira zero.
+    // ---------------------------------------------------------------------------
+    function valuesFromCalculation(memoria) {
+      const out = {}
+      const resultados = memoria && Array.isArray(memoria.resultados) ? memoria.resultados : []
+      for (let i = 0; i < resultados.length; i++) {
+        const r = resultados[i] || {}
+        const vid = String(r.compositionVersionId || '')
+        if (!vid) continue
+        const entradas = Array.isArray(r.entradas) ? r.entradas : []
+        const mapa = out[vid] || {}
+        for (let k = 0; k < entradas.length; k++) {
+          const campo = entradas[k] || {}
+          const nome = String(campo.name || '')
+          if (!nome) continue
+          if (campo.informado === null || campo.informado === undefined) continue
+          mapa[nome] = String(campo.informado)
+        }
+        if (Object.keys(mapa).length > 0) out[vid] = mapa
+      }
+      return out
+    }
+
+    // ---------------------------------------------------------------------------
     // derivePendencies: o guard.
     //
     // state = {
@@ -374,9 +412,21 @@ routerAdd(
       }
 
       // ---------- 5) reconfirmacao de clone em aberto ----------
+      //
+      // DUAS EXCECOES, e cada uma tem razao propria:
+      //
+      //   `custo` -> a SPEC-2-004 mantem custo FORA DA FASE 2 ("custo permanece
+      //   bloqueado ate a fase de preco"). Manter o item na tela e certo - o
+      //   silencio faria parecer aprovado -, mas bloqueia-lo para sempre travaria o
+      //   fluxo tecnico por algo que ninguem pode resolver nesta fase.
+      //
+      //   `conferido` -> quem ja reconfirmou com fonte nao pode continuar bloqueado.
+      //   A reconfirmacao exige autor, data e fonte (ver /dimensioning/reconfirm).
       const reconf = (state && state.reconfirmationsOpen) || []
       for (let i = 0; i < reconf.length; i++) {
         const r = reconf[i] || {}
+        if (String(r.kind) === 'custo') continue
+        if (String(r.status) === 'conferido') continue
         add(
           'reconfirmacao_aberta',
           String(r.field || 'reconfirmacao'),
@@ -414,11 +464,12 @@ routerAdd(
       PENDING_OWNERS: PENDING_OWNERS,
       NON_BLOCKING_KINDS: NON_BLOCKING_KINDS,
       derivePendencies: derivePendencies,
+      valuesFromCalculation: valuesFromCalculation,
       summarizePendencies: summarizePendencies,
       compareDecimal: compareDecimal,
       brasiliaToday: brasiliaToday,
     }
-        // <<< GUARD-END
+// <<< GUARD-END
 
     // ---------- rastreio de abertura/fechamento ----------
     const query = e.requestInfo().query || {}
@@ -438,8 +489,10 @@ routerAdd(
     const role = e.auth.getString('role')
     const ehDono = oportunidade.getString('responsible_user_id') === e.auth.id
     const acessoAmplo = role === 'admin' || role === 'gestao' || role === 'aprovador'
-    if (!ehDono && !acessoAmplo) {
-      return e.forbiddenError('Voce nao tem acesso a esta oportunidade.')
+    // Fixture de prova liberada a qualquer autenticado (migration 0072).
+    const ehProva = oportunidade.getString('origin') === 'prova interna'
+    if (!ehDono && !acessoAmplo && !ehProva) {
+      return e.forbiddenError('Você não tem acesso a esta oportunidade.')
     }
 
     // a solucao da oportunidade (uma em rascunho por oportunidade)
@@ -499,15 +552,32 @@ routerAdd(
       }
     }
 
-    // parametros ja registrados nesta solucao (quando existirem).
-    // A T2.7 e quem grava os valores; ate la o mapa pode vir vazio, e o guard
-    // reporta os obrigatorios como ausentes - que e a verdade.
-    const values = {}
+    // parametros informados: a fonte e a memoria do CALCULO.
+    // Foi ele que recebeu os valores e conferiu as faixas. Antes daqui lia-se
+    // `run.input_values`, campo que nada no projeto grava e que nem existe na
+    // colecao (conferido em 07/12/2026): o mapa vinha vazio, todo parametro
+    // obrigatorio aparecia ausente e `canConfirm` ficava false PARA SEMPRE,
+    // o que tornaria o congelamento (T2.9) impossivel.
+    let memoriaDoCalculo = null
+    try {
+      const brutoMemoria = run.getString('confirm_memory')
+      memoriaDoCalculo = brutoMemoria ? JSON.parse(brutoMemoria) : null
+    } catch (_) {
+      memoriaDoCalculo = null
+    }
+    const values = valuesFromCalculation(memoriaDoCalculo)
+    // Compatibilidade: solucao antiga que tenha `input_values` gravado segue
+    // valendo. O que o calculo nao registrou nao e inventado aqui.
     try {
       const guardados = run.getString('input_values')
-      if (guardados) values = JSON.parse(guardados)
+      if (guardados) {
+        const legado = JSON.parse(guardados)
+        for (const vidLegado in legado) {
+          if (!values[vidLegado]) values[vidLegado] = legado[vidLegado]
+        }
+      }
     } catch (_) {
-      // campo ainda nao existe em run antigo: sem valores informados
+      // campo ausente em run antigo
     }
 
     // gate de prontidao: aprovado hoje?
@@ -532,7 +602,7 @@ routerAdd(
       versions: versions,
       values: values,
       gateApproved: gateApproved,
-      reconfirmationsOpen: [],
+      reconfirmationsOpen: lerReconfirmacoesDoRun(run),
       quantitiesEntered: false,
     }
 

@@ -100,6 +100,44 @@ function compareDecimal(a, b) {
 }
 
 // ---------------------------------------------------------------------------
+// valuesFromCalculation: de ONDE saem os parametros informados.
+//
+// O valor que vale e o que o CALCULO recebeu. Se o motor gravou `area = 1000`,
+// "falta informar area" deixou de ser verdade naquele instante - nao importa o
+// que a tela ainda mostra num campo.
+//
+// Antes esta informacao vinha de `run.input_values`, campo que nada no projeto
+// grava (e que nem existe na colecao). O mapa chegava vazio, todo parametro
+// obrigatorio aparecia ausente e `canConfirm` ficava false PARA SEMPRE - o que
+// tornaria o congelamento (T2.9) impossivel. Achado em 07/12/2026.
+//
+// memoria = confirm_memory gravado pelo calculo (T2.7):
+//   { resultados: [ { compositionVersionId, entradas: [ { name, informado } ] } ] }
+//
+// `informado === null` fica FORA do mapa de proposito: ausencia nao vira zero.
+// ---------------------------------------------------------------------------
+function valuesFromCalculation(memoria) {
+  const out = {}
+  const resultados = memoria && Array.isArray(memoria.resultados) ? memoria.resultados : []
+  for (let i = 0; i < resultados.length; i++) {
+    const r = resultados[i] || {}
+    const vid = String(r.compositionVersionId || '')
+    if (!vid) continue
+    const entradas = Array.isArray(r.entradas) ? r.entradas : []
+    const mapa = out[vid] || {}
+    for (let k = 0; k < entradas.length; k++) {
+      const campo = entradas[k] || {}
+      const nome = String(campo.name || '')
+      if (!nome) continue
+      if (campo.informado === null || campo.informado === undefined) continue
+      mapa[nome] = String(campo.informado)
+    }
+    if (Object.keys(mapa).length > 0) out[vid] = mapa
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
 // derivePendencies: o guard.
 //
 // state = {
@@ -364,9 +402,21 @@ function derivePendencies(state) {
   }
 
   // ---------- 5) reconfirmacao de clone em aberto ----------
+  //
+  // DUAS EXCECOES, e cada uma tem razao propria:
+  //
+  //   `custo` -> a SPEC-2-004 mantem custo FORA DA FASE 2 ("custo permanece
+  //   bloqueado ate a fase de preco"). Manter o item na tela e certo - o
+  //   silencio faria parecer aprovado -, mas bloqueia-lo para sempre travaria o
+  //   fluxo tecnico por algo que ninguem pode resolver nesta fase.
+  //
+  //   `conferido` -> quem ja reconfirmou com fonte nao pode continuar bloqueado.
+  //   A reconfirmacao exige autor, data e fonte (ver /dimensioning/reconfirm).
   const reconf = (state && state.reconfirmationsOpen) || []
   for (let i = 0; i < reconf.length; i++) {
     const r = reconf[i] || {}
+    if (String(r.kind) === 'custo') continue
+    if (String(r.status) === 'conferido') continue
     add(
       'reconfirmacao_aberta',
       String(r.field || 'reconfirmacao'),
@@ -404,6 +454,7 @@ const PENDING_GUARD = {
   PENDING_OWNERS: PENDING_OWNERS,
   NON_BLOCKING_KINDS: NON_BLOCKING_KINDS,
   derivePendencies: derivePendencies,
+  valuesFromCalculation: valuesFromCalculation,
   summarizePendencies: summarizePendencies,
   compareDecimal: compareDecimal,
   brasiliaToday: brasiliaToday,

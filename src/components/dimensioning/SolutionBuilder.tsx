@@ -113,7 +113,32 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
   const consolidacao: ConsolidationResult | null = useMemo(() => {
     if (itens.length === 0) return null
     try {
-      return consolidar(itens as never[], snapshotItens as never)
+      // T2.35: `consolidar` recebe UM objeto `{ items }`. Antes era chamada com
+      // dois argumentos posicionais (`itens`, `snapshot`), assinatura que a
+      // funcao nao tem desde a T2.21 — o `throw` caia no `catch` e a
+      // consolidacao NUNCA aparecia na tela. O snapshot entra dentro de cada
+      // item, que e de onde a funcao le os recursos.
+      const paraConsolidar = itens.map((i) => {
+        const snap = (snapshotItens as Record<string, unknown>)[i.composition_version_id]
+        const recursos = snap && typeof snap === 'object' ? (snap as { resources?: unknown }).resources : null
+        let lista: unknown = recursos
+        if (typeof recursos === 'string') {
+          try {
+            lista = JSON.parse(recursos)
+          } catch (_) {
+            lista = null
+          }
+        }
+        return {
+          order: i.order,
+          code: i.code,
+          version: i.version,
+          quantity: i.quantity,
+          quantity_unit: i.output_unit,
+          resources: Array.isArray(lista) ? lista : [],
+        }
+      })
+      return consolidar({ items: paraConsolidar })
     } catch (_) {
       return null
     }
@@ -380,7 +405,7 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
                         type="button"
                         onClick={() => remover(idx)}
                         aria-label="Remover item"
-                        className="rounded-[8px] border border-mg-crit p-2 text-mg-crit"
+                        className="min-h-[44px] min-w-[44px] rounded-[8px] border border-mg-crit p-2 text-mg-crit"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -503,7 +528,7 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
         />
       )}
 
-      {consolidacao && consolidacao.units.length > 0 && (
+      {consolidacao && consolidacao.resources.length > 0 && (
         <div className={cardClass}>
           <h4 className="text-[14px] font-bold text-mg-ink">Quantitativos por recurso</h4>
           <p className="mt-1 text-[12px] text-mg-muted">
@@ -511,26 +536,37 @@ export default function SolutionBuilder({ opportunityId }: { opportunityId: stri
             material e mão de obra.
           </p>
           <div className="mt-3 grid gap-3">
-            {consolidacao.units.map((u) => (
-              <div key={u.unit} className="rounded-[10px] border border-mg-line p-3">
-                <p className="text-[12px] font-semibold text-mg-muted">unidade: {u.unit}</p>
-                <ul className="mt-1 grid gap-1">
-                  {u.resources.map((r) => (
-                    <li key={r.id} className="flex justify-between gap-3 text-[13px]">
-                      <span className="text-mg-ink">{r.label || r.id}</span>
-                      <span className="font-semibold text-mg-ink">{r.total}</span>
+            {consolidacao.resources.map((r) => (
+              <div key={r.resource_id + r.unit} className="rounded-[10px] border border-mg-line p-3">
+                <div className="flex justify-between gap-3">
+                  <p className="text-[13px] font-semibold text-mg-ink">{r.resource_id}</p>
+                  <p className="text-[13px] font-bold text-mg-ink">
+                    {r.total} {r.unit}
+                  </p>
+                </div>
+                <ul className="mt-2 grid gap-1 border-t border-mg-line pt-2">
+                  {r.parcelas.map((p) => (
+                    <li
+                      key={p.item + '-' + p.composition}
+                      className="flex justify-between gap-3 text-[12px] text-mg-muted"
+                    >
+                      <span>
+                        {p.item}. {p.composition} v{p.version} · {p.quantity} {p.quantityUnit} ×{' '}
+                        {p.coefficient}
+                      </span>
+                      <span className="font-semibold text-mg-ink">{p.value}</span>
                     </li>
                   ))}
                 </ul>
               </div>
             ))}
           </div>
-          {consolidacao.warnings.length > 0 && (
+          {consolidacao.divergent.length > 0 && (
             <div className="mt-3 rounded-[10px] border border-mg-warn bg-mg-warn-bg p-3 text-[12px] text-mg-warn">
-              {consolidacao.warnings.map((w, i) => (
+              {consolidacao.divergent.map((d, i) => (
                 <p key={i} className="flex gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{w}</span>
+                  <span>{d.aviso}</span>
                 </p>
               ))}
             </div>

@@ -162,7 +162,7 @@ export default function ReconfirmPanel({ opportunityId, itens, aoReconfirmar }: 
                     setFonte('')
                     setErro(null)
                   }}
-                  className="mt-2 min-h-[36px] rounded-[8px] border border-mg-brand px-3 text-[12px] font-semibold text-mg-brand"
+                  className="mt-2 min-h-[44px] rounded-[8px] border border-mg-brand px-3 text-[12px] font-semibold text-mg-brand"
                 >
                   Reconfirmar este item
                 </button>
